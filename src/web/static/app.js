@@ -69,7 +69,7 @@ function setScanDose(value, { fromRoast = false, roastLevel = '' } = {}) {
 }
 
 function currentScanDose() {
-  const v = parseFloat($('scan-dose-input').value);
+  const v = parseDecimal($('scan-dose-input').value);
   return v > 0 ? v : null;
 }
 
@@ -896,11 +896,18 @@ function wireLogMedia(card) {
   });
 }
 
+/* Decimal fields are type="text" inputmode="decimal", not type="number": a
+   phone set to a comma locale (hu, de, ...) offers only "," on that keypad,
+   and a number input then reads back as "" or a truncated value. So both
+   separators are accepted here. Returns NaN for blank or unparseable text. */
+function parseDecimal(value) {
+  const v = String(value ?? '').trim().replace(',', '.');
+  return v ? Number(v) : NaN;
+}
+
 function parseNullableNumber(value) {
-  const v = String(value ?? '').trim();
-  if (!v) return null;
-  const n = Number.parseFloat(v);
-  return Number.isNaN(n) ? null : n;
+  const n = parseDecimal(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function parseNullableInt(value) {
@@ -1687,17 +1694,17 @@ on('btn-wiz-back', 'click', () => showWizStep(Math.max(1, wizStep - 1)));
 on('btn-wiz-next', 'click', () => {
   if (wizStep < 3) { showWizStep(wizStep + 1); return; }
   const timed = wizTimedShot();
-  const typedTime = parseFloat($('wiz-time').value);
+  const typedTime = parseDecimal($('wiz-time').value);
   saveFeedback({
-    grind: $('wiz-grind').value.trim(),
-    dose: parseFloat($('wiz-dose').value),
-    yield_g: parseFloat($('wiz-yield').value),
+    grind: $('wiz-grind').value.trim().replace(',', '.'),
+    dose: parseDecimal($('wiz-dose').value),
+    yield_g: parseDecimal($('wiz-yield').value),
     time_s: Number.isFinite(typedTime) ? typedTime : timed.time_s,
     preinfusion_s: timed.preinfusion_s,
     pause_s: timed.pause_s,
     taste_axis: wizTaste,
     astringent: $('wiz-astringent').checked,
-    brew_temp_c: parseFloat($('wiz-temp').value),
+    brew_temp_c: parseDecimal($('wiz-temp').value),
   });
 });
 
@@ -2237,7 +2244,7 @@ async function saveEquipmentFromForm() {
     if (raw === '' || raw === null) return;
     const numeric = key !== 'finer_direction' && key !== 'burr_type'
       && key !== 'spec_source';
-    payload[key] = numeric ? Number(raw) : raw.trim();
+    payload[key] = numeric ? parseDecimal(raw) : raw.trim();
   });
 
   if (!payload.brand || !payload.model) {
@@ -2303,7 +2310,7 @@ async function deleteSetup(setup) {
 on('btn-open-equipment-manager', 'click', () => openEquipmentManager());
 
 on('btn-save-dose', 'click', async () => {
-  const val = parseFloat($('dose-input').value);
+  const val = parseDecimal($('dose-input').value);
   if (!val || val <= 0) { showToast('Enter a valid dose'); return; }
   await putJson('/api/settings/dose', { dose_g: val }, `Dose set to ${val}g ✓`);
 });
