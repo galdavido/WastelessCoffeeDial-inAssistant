@@ -268,6 +268,28 @@ class TestCameronGuardrail(unittest.TestCase):
         self.assertIn("grind_finer_than_best", guarded.guardrails_hit)
         self.assertNotIn("grind_channeling_floor", guarded.guardrails_hit)
 
+    def test_a_sour_shot_rated_well_does_not_set_the_leap_limit(self) -> None:
+        shot = ShotRecord(
+            18.0,
+            grind_clicks=30.0,
+            yield_g=36.0,
+            time_s=27.0,
+            rating=5,
+            taste_axis="sour",
+        )
+        self.assertIsNone(finest_useful_clicks([shot], K6, TARGET).hard_clicks)
+
+    def test_a_drying_shot_rated_well_does_not_set_the_leap_limit(self) -> None:
+        shot = ShotRecord(
+            18.0,
+            grind_clicks=30.0,
+            yield_g=36.0,
+            time_s=27.0,
+            rating=5,
+            astringent=True,
+        )
+        self.assertIsNone(finest_useful_clicks([shot], K6, TARGET).hard_clicks)
+
     def test_pre_infusion_relief_does_not_loosen_the_leap_limit(self) -> None:
         """Pre-infusion mitigates channeling; it adds no evidence about grind."""
         liked = [
@@ -313,6 +335,36 @@ class TestTastePolicy(unittest.TestCase):
         }
         base.update(overrides)
         return ShotRecord(**base)  # type: ignore[arg-type]
+
+    def _correct(self, **overrides: object) -> Recipe:
+        shot = self._on_target_shot(**overrides)
+        return correct(shot, TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
+
+    def test_a_no_taste_shot_rated_low_holds_and_asks_for_the_taste(self) -> None:
+        r = self._correct(rating=2)
+        self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 36.0))
+        self.assertFalse(any("on target" in n for n in r.notes))
+        self.assertTrue(any("sour or bitter" in n for n in r.notes))
+
+    def test_a_no_taste_unrated_shot_is_not_called_on_target(self) -> None:
+        r = self._correct()
+        self.assertEqual(r.grind_clicks, 33.0)
+        self.assertFalse(any("on target" in n for n in r.notes))
+
+    def test_a_no_taste_shot_rated_well_is_on_target(self) -> None:
+        r = self._correct(rating=4)
+        self.assertTrue(any("on target" in n for n in r.notes))
+
+    def test_drying_with_no_taste_goes_one_step_coarser(self) -> None:
+        r = self._correct(astringent=True, rating=5)
+        assert r.grind_clicks is not None
+        self.assertTrue(is_finer(33.0, r.grind_clicks, K6), "expected coarser")
+        self.assertEqual(abs(r.grind_clicks - 33.0), K6.step_clicks)
+
+    def test_a_fast_no_taste_shot_rated_low_is_still_corrected(self) -> None:
+        r = self._correct(time_s=17.0, rating=2)
+        assert r.grind_clicks is not None
+        self.assertTrue(is_finer(r.grind_clicks, 33.0, K6))
 
     def test_bitter_without_astringency_does_not_touch_the_grind(self) -> None:
         """The most common false correction in dial-in advice."""
