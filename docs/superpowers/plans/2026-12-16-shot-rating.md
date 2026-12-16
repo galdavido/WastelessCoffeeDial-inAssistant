@@ -47,37 +47,63 @@
 
 ```python
 def test_a_no_taste_shot_rated_low_holds_and_asks_for_the_taste(self):
-    r = correct(self._on_target_shot(rating=2), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
+    r = correct(
+        self._on_target_shot(rating=2), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE
+    )
     self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 36.0))
     self.assertFalse(any("on target" in n for n in r.notes))
     self.assertTrue(any("sour or bitter" in n for n in r.notes))
+
 
 def test_a_no_taste_unrated_shot_is_not_called_on_target(self):
     r = correct(self._on_target_shot(), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
     self.assertEqual(r.grind_clicks, 33.0)
     self.assertFalse(any("on target" in n for n in r.notes))
 
+
 def test_a_no_taste_shot_rated_well_is_on_target(self):
-    r = correct(self._on_target_shot(rating=4), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
+    r = correct(
+        self._on_target_shot(rating=4), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE
+    )
     self.assertTrue(any("on target" in n for n in r.notes))
 
+
 def test_drying_with_no_taste_goes_one_step_coarser(self):
-    r = correct(self._on_target_shot(astringent=True, rating=5), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
+    r = correct(
+        self._on_target_shot(astringent=True, rating=5),
+        TARGET,
+        beta_prior(K6),
+        K6,
+        FIXED_TEMP_MACHINE,
+    )
     assert r.grind_clicks is not None
     self.assertTrue(is_finer(33.0, r.grind_clicks, K6))  # coarser by one step
     self.assertEqual(abs(r.grind_clicks - 33.0), K6.step_clicks)
 
+
 def test_a_fast_no_taste_shot_rated_low_is_still_corrected(self):
-    r = correct(self._on_target_shot(time_s=17.0, rating=2), TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE)
+    r = correct(
+        self._on_target_shot(time_s=17.0, rating=2),
+        TARGET,
+        beta_prior(K6),
+        K6,
+        FIXED_TEMP_MACHINE,
+    )
     assert r.grind_clicks is not None
     self.assertTrue(is_finer(r.grind_clicks, 33.0, K6))
 
+
 def test_a_sour_shot_rated_well_does_not_set_the_leap_limit(self):
-    s = ShotRecord(18.0, grind_clicks=30.0, yield_g=36.0, time_s=27.0, rating=5, taste_axis="sour")
+    s = ShotRecord(
+        18.0, grind_clicks=30.0, yield_g=36.0, time_s=27.0, rating=5, taste_axis="sour"
+    )
     self.assertIsNone(finest_useful_clicks([s], K6, TARGET).hard_clicks)
 
+
 def test_a_drying_shot_rated_well_does_not_set_the_leap_limit(self):
-    s = ShotRecord(18.0, grind_clicks=30.0, yield_g=36.0, time_s=27.0, rating=5, astringent=True)
+    s = ShotRecord(
+        18.0, grind_clicks=30.0, yield_g=36.0, time_s=27.0, rating=5, astringent=True
+    )
     self.assertIsNone(finest_useful_clicks([s], K6, TARGET).hard_clicks)
 ```
 
