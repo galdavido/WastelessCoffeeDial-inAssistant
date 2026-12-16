@@ -286,6 +286,41 @@ class TestScanAndPull(FlowTestCase):
         self.assertLess(body["recipe"]["grind_clicks"], 20.0)
         self.assertIsNotNone(body["recommendation_id"])
 
+    def test_a_new_coffee_on_a_brewed_setup_is_solved_from_the_grinder_law(
+        self,
+    ) -> None:
+        """Regression: storing a 'setup_law' recipe broke ck_recommendations_basis.
+
+        A saved coffee with no shots of its own, on a setup that has history,
+        gets its first setting from the setup's fitted law. The constraint
+        predated that basis, so every such request was a 500.
+        """
+        from database.database import SessionLocal
+        from database.models import Bean, Recommendation
+
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        with SessionLocal() as db:
+            bean = Bean(
+                owner=self.api.owner,
+                roaster="Other Roasters",
+                name="Bom Dia",
+                origin="Brazil",
+                process="Natural",
+                roast_level="Medium",
+            )
+            db.add(bean)
+            db.commit()
+            bean_id = bean.id
+
+        body = self.ok(self.api.post("/api/recommendation", json={"bean_id": bean_id}))
+        self.assertEqual(body["recipe"]["basis"], "setup_law")
+        self.assertIsNotNone(body["recipe"]["grind_clicks"])
+        with SessionLocal() as db:
+            stored = db.get(Recommendation, body["recommendation_id"])
+            assert stored is not None
+            self.assertEqual(stored.basis, "setup_law")
+
     def test_the_stored_recommendation_carries_what_a_backtest_needs(self) -> None:
         self.make_setup()
         scan = self.scan()
