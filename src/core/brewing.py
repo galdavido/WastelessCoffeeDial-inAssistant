@@ -918,8 +918,7 @@ def finest_useful_clicks(
     acceptable = [
         s.grind_clicks
         for s in history
-        if s.grind_clicks is not None
-        and ((s.rating is not None and s.rating >= 4) or s.taste_axis == "balanced")
+        if s.grind_clicks is not None and tasted_right(s)
     ]
     if acceptable:
         finest_good = min(acceptable) if caps.finer_sign < 0 else max(acceptable)
@@ -1293,6 +1292,37 @@ def correct(
             "-- check the puck preparation"
         )
         return build()
+
+    if last.taste_axis is None or last.taste_axis == "balanced":
+        # Nothing above moved a number, and no taste says which way to go.
+        # Only a drying cup is a direction on its own (over-extracted,
+        # whatever the rating).
+        if last.astringent and grind is not None:
+            if last.taste_axis is None:
+                notes.append(
+                    "drying with no taste given: over-extracted, so one step coarser"
+                )
+            else:
+                notes.append(
+                    "balanced but drying with the timing in band: "
+                    "over-extracted, so one step coarser"
+                )
+            return build(
+                grind_clicks=snap_to_step(finer_by(grind, -1, grinder), grinder),
+                grind_note=notes[-1],
+            )
+        if last.taste_axis is None and last.rating is not None and last.rating <= 2:
+            notes.append(
+                "rated low, but without a taste there is no telling which way "
+                "to go -- mark it sour or bitter next time"
+            )
+            return build(grind_note=notes[-1])
+        if last.taste_axis is None and (last.rating is None or last.rating < 4):
+            notes.append(
+                "no taste given -- if it tasted good, repeat it; if not, mark "
+                "how it tasted so the next step has a direction"
+            )
+            return build(grind_note=notes[-1])
 
     notes.append("this one looks on target -- keep it the same and repeat it")
     return build(grind_note=notes[-1])

@@ -352,6 +352,7 @@ function renderHistory(shots) {
       <div class="history-verdict">
         ${verdict}
         ${shot.astringent ? '<span class="chip chip-guard">Drying</span>' : ''}
+        ${typeof shot.rating === 'number' ? `<span class="chip">${escapeHtml(String(shot.rating))}/5</span>` : ''}
       </div>
     `;
     rows.appendChild(row);
@@ -1447,6 +1448,7 @@ function fitBindProbe() {
    the shot, then record what came out. Exit is available on every step. */
 let wizStep = 1;
 let wizTaste = null;
+let wizRating = null;
 /* Marks captured by the timer, in ms. The pull is t3 -> t4, which is the
    pressurised phase and therefore the shot time the grind law wants. */
 let wizMarks = { start: null, pressure: null, pull: null, stop: null };
@@ -1641,6 +1643,9 @@ function openShotWizard() {
   wizTaste = null;
   document.querySelectorAll('#taste-scale .taste-btn')
     .forEach((b) => b.classList.remove('is-selected'));
+  wizRating = null;
+  document.querySelectorAll('#rating-scale .taste-btn')
+    .forEach((b) => b.classList.remove('is-selected'));
 
   const skip = $('btn-timer-skip');
   if (skip) skip.hidden = false;
@@ -1703,6 +1708,7 @@ on('btn-wiz-next', 'click', () => {
     preinfusion_s: timed.preinfusion_s,
     pause_s: timed.pause_s,
     taste_axis: wizTaste,
+    rating: wizRating,
     astringent: $('wiz-astringent').checked,
     brew_temp_c: parseDecimal($('wiz-temp').value),
   });
@@ -1714,6 +1720,16 @@ document.querySelectorAll('#taste-scale .taste-btn').forEach((btn) => {
     wizTaste = wizTaste === value ? null : value;
     document.querySelectorAll('#taste-scale .taste-btn').forEach((b) => {
       b.classList.toggle('is-selected', b.dataset.taste === wizTaste);
+    });
+  });
+});
+
+document.querySelectorAll('#rating-scale .taste-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const value = Number(btn.dataset.rating);
+    wizRating = wizRating === value ? null : value;
+    document.querySelectorAll('#rating-scale .taste-btn').forEach((b) => {
+      b.classList.toggle('is-selected', Number(b.dataset.rating) === wizRating);
     });
   });
 });
@@ -1754,6 +1770,7 @@ async function saveFeedback(worked) {
         yield_g:        num(worked?.yield_g),
         time_s:         num(worked?.time_s),
         taste_axis:     worked?.taste_axis ?? null,
+        rating:         worked?.rating ?? null,
         astringent:     worked?.astringent ?? null,
         preinfusion_s:  num(worked?.preinfusion_s),
         pause_s:        num(worked?.pause_s),

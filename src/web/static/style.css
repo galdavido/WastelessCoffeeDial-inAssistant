@@ -1026,6 +1026,8 @@ select.input { background-image: none; }
   font-size: 12px; font-weight: 600; cursor: pointer;
   padding: 8px 6px;
 }
+/* Five digits, not five words: they fit one row on a narrow phone. */
+.rating-scale .taste-btn { min-width: 0; }
 .taste-btn.is-selected {
   background: rgba(198, 123, 69,.18); border-color: var(--accent); color: var(--accent);
 }

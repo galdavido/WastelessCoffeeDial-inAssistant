@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=51" />
+  <link rel="stylesheet" href="/static/style.css?v=52" />
 </head>
 <body>
   <div id="app">
@@ -442,6 +442,17 @@
           <span class="field-label">Drying / mouth-puckering</span>
         </label>
         <p class="dialog-hint">Bitter <em>and</em> drying usually means over-extracted. Bitter on its own is often just the roast &mdash; so this tick changes the advice.</p>
+        <div class="field">
+          <span class="field-label">Rating</span>
+          <div class="taste-scale rating-scale" id="rating-scale" role="group" aria-label="Rating">
+            <button type="button" class="taste-btn" data-rating="1">1</button>
+            <button type="button" class="taste-btn" data-rating="2">2</button>
+            <button type="button" class="taste-btn" data-rating="3">3</button>
+            <button type="button" class="taste-btn" data-rating="4">4</button>
+            <button type="button" class="taste-btn" data-rating="5">5</button>
+          </div>
+        </div>
+        <p class="dialog-hint">Optional. How good was it overall?</p>
       </section>
     </div>
 
@@ -677,6 +688,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=51"></script>
+  <script src="/static/app.js?v=52"></script>
 </body>
 </html>
