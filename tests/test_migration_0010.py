@@ -69,7 +69,7 @@ class TestMigration0010(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.execute(text(insert))
         with self.assertRaises(RuntimeError) as caught:
-            self._migrate("upgrade", "head")
+            self._migrate("upgrade", "0010")
         self.assertIn(named, str(caught.exception))
         self.assertEqual(self._version(), "0009")
         self.assertIn("method", self._columns("brew_setups"))
@@ -114,19 +114,19 @@ class TestMigration0010(unittest.TestCase):
         """What the live databases hold: the guard must let it through."""
         self._migrate("upgrade", "0009")
         self._setup_rows(None, "espresso")
-        self._migrate("upgrade", "head")
+        self._migrate("upgrade", "0010")
         self.assertEqual(self._version(), "0010")
 
     def test_refuses_on_a_non_espresso_method(self) -> None:
         self._migrate("upgrade", "0009")
         self._setup_rows(None, "pourover")
         with self.assertRaises(RuntimeError) as caught:
-            self._migrate("upgrade", "head")
+            self._migrate("upgrade", "0010")
         self.assertIn("brew_setups.method=1", str(caught.exception))
         self.assertEqual(self._version(), "0009")
 
     def test_upgrade_drops_and_downgrade_restores(self) -> None:
-        self._migrate("upgrade", "head")
+        self._migrate("upgrade", "0010")
         for table, columns in DROPPED.items():
             present = self._columns(table)
             for column in columns:
