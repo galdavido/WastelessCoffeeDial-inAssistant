@@ -1293,24 +1293,31 @@ def correct(
         )
         return build()
 
-    if last.taste_axis is None:
-        # Time is in band, but no taste says which way to go. Only a drying
-        # cup is a direction on its own (over-extracted, whatever the rating).
+    if last.taste_axis is None or last.taste_axis == "balanced":
+        # Nothing above moved a number, and no taste says which way to go.
+        # Only a drying cup is a direction on its own (over-extracted,
+        # whatever the rating).
         if last.astringent and grind is not None:
-            notes.append(
-                "drying with no taste given: over-extracted, so one step coarser"
-            )
+            if last.taste_axis is None:
+                notes.append(
+                    "drying with no taste given: over-extracted, so one step coarser"
+                )
+            else:
+                notes.append(
+                    "balanced but drying with the timing in band: "
+                    "over-extracted, so one step coarser"
+                )
             return build(
                 grind_clicks=snap_to_step(finer_by(grind, -1, grinder), grinder),
                 grind_note=notes[-1],
             )
-        if last.rating is not None and last.rating <= 2:
+        if last.taste_axis is None and last.rating is not None and last.rating <= 2:
             notes.append(
                 "rated low, but without a taste there is no telling which way "
                 "to go -- mark it sour or bitter next time"
             )
             return build(grind_note=notes[-1])
-        if last.rating is None or last.rating < 4:
+        if last.taste_axis is None and (last.rating is None or last.rating < 4):
             notes.append(
                 "no taste given -- if it tasted good, repeat it; if not, mark "
                 "how it tasted so the next step has a direction"

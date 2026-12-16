@@ -361,6 +361,23 @@ class TestTastePolicy(unittest.TestCase):
         self.assertTrue(is_finer(33.0, r.grind_clicks, K6), "expected coarser")
         self.assertEqual(abs(r.grind_clicks - 33.0), K6.step_clicks)
 
+    def test_a_no_taste_shot_rated_three_holds(self) -> None:
+        r = self._correct(rating=3)
+        self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 36.0))
+        self.assertFalse(any("on target" in n for n in r.notes))
+
+    def test_a_balanced_but_drying_shot_in_band_goes_one_step_coarser(self) -> None:
+        r = self._correct(taste_axis="balanced", astringent=True)
+        assert r.grind_clicks is not None
+        self.assertTrue(is_finer(33.0, r.grind_clicks, K6), "expected coarser")
+        self.assertEqual(abs(r.grind_clicks - 33.0), K6.step_clicks)
+        self.assertFalse(any("on target" in n for n in r.notes))
+
+    def test_a_balanced_shot_that_is_not_drying_is_on_target(self) -> None:
+        r = self._correct(taste_axis="balanced", astringent=False)
+        self.assertEqual(r.grind_clicks, 33.0)
+        self.assertTrue(any("on target" in n for n in r.notes))
+
     def test_a_fast_no_taste_shot_rated_low_is_still_corrected(self) -> None:
         r = self._correct(time_s=17.0, rating=2)
         assert r.grind_clicks is not None
