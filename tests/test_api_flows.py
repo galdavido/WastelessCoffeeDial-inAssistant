@@ -432,6 +432,66 @@ class TestScanAndPull(FlowTestCase):
         self.assertEqual(body["recipe"]["basis"], "prior")
 
 
+class TestShotRating(FlowTestCase):
+    def shots(self) -> list[dict[str, Any]]:
+        url = f"/api/beans/{self.only_coffee()['bean_id']}/shots"
+        shots: list[dict[str, Any]] = self.ok(self.api.get(url))["shots"]
+        return shots
+
+    def test_a_rated_shot_is_saved_and_shown_in_history(self) -> None:
+        self.make_setup()
+        coffee = self.scan()["coffee_data"]
+        self.log_shot(coffee, rating=4)
+
+        self.assertEqual(self.shots()[0]["rating"], 4)
+
+    def test_a_rating_outside_one_to_five_is_rejected(self) -> None:
+        self.make_setup()
+        coffee = self.scan()["coffee_data"]
+        for rating in (6, 0):
+            response = self.api.post(
+                "/api/feedback", json={"coffee_data": coffee, "rating": rating}
+            )
+            self.assertEqual(response.status_code, 422, rating)
+
+    def test_feedback_without_a_rating_still_saves(self) -> None:
+        # An older cached client sends no `rating` key at all.
+        self.make_setup()
+        coffee = self.scan()["coffee_data"]
+        self.log_shot(coffee)
+
+        shot = self.shots()[0]
+        self.assertIsNone(shot["rating"])
+        self.assertEqual(shot["data_quality"], "measured")
+
+    def test_a_drying_shot_with_no_taste_is_measured(self) -> None:
+        self.make_setup()
+        coffee = self.scan()["coffee_data"]
+        self.log_shot(coffee, taste_axis=None, astringent=True)
+
+        self.assertEqual(self.shots()[0]["data_quality"], "measured")
+
+    def test_editing_the_coffee_keeps_a_drying_only_shot_measured(self) -> None:
+        self.make_setup()
+        coffee = self.scan()["coffee_data"]
+        self.log_shot(coffee, taste_axis=None, astringent=True)
+        entry = self.only_coffee()
+        bean = {
+            "roaster": entry["roaster"] or "Roaster",
+            "name": entry["bean_name"],
+            "origin": entry["origin"] or "Ethiopia",
+            "process": entry["process"] or "Washed",
+            "roast_level": entry["roast_level"] or "Light",
+            "roast_date": "2026-09-02",
+        }
+        form = {"grind_setting": "20", "dose_g": 18.0, "yield_g": 36.0, "time_s": 28}
+        self.ok(
+            self.api.put(f"/api/logs/{entry['bean_id']}", json={**bean, "log": form})
+        )
+
+        self.assertEqual(self.shots()[0]["data_quality"], "measured")
+
+
 class TestScanFailures(FlowTestCase):
     def test_an_unreadable_bag_reports_why(self) -> None:
         from ai.vision import VisionError

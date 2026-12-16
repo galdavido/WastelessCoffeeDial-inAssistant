@@ -59,6 +59,32 @@ class TestClassifyDataQuality(unittest.TestCase):
             "measured",
         )
 
+    def test_drying_alone_satisfies_the_outcome_requirement(self) -> None:
+        self.assertEqual(
+            classify_data_quality(
+                grind_clicks=33.0,
+                time_s=27,
+                yield_g=32.0,
+                rating=None,
+                taste_axis=None,
+                astringent=True,
+            ),
+            "measured",
+        )
+
+    def test_not_drying_is_not_an_outcome(self) -> None:
+        self.assertEqual(
+            classify_data_quality(
+                grind_clicks=33.0,
+                time_s=27,
+                yield_g=32.0,
+                rating=None,
+                taste_axis=None,
+                astringent=False,
+            ),
+            "partial",
+        )
+
     def test_classify_requires_yield(self) -> None:
         shot: dict[str, Any] = {
             "grind_clicks": 20,

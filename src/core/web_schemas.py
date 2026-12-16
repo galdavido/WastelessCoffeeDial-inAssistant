@@ -27,6 +27,8 @@ class FeedbackRequest(BaseModel):
         Literal["very_sour", "sour", "balanced", "bitter", "very_bitter"] | None
     ) = None
     astringent: bool | None = None
+    # Optional 1-5 score; an older cached client sends none.
+    rating: Annotated[int, Field(ge=1, le=5)] | None = None
     brew_temp_c: float | None = None
     # Pre-infusion duration and the rest before the pull. Covariates, not
     # part of time_s -- see docs/science.md#preinfusion.

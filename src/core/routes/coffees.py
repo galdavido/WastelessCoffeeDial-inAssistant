@@ -288,6 +288,7 @@ def update_coffee(
                 yield_g=latest.yield_g,
                 rating=latest.rating,
                 taste_axis=latest.taste_axis,
+                astringent=latest.astringent,
             )
         db.commit()
     except Exception as exc:

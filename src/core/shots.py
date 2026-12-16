@@ -20,13 +20,15 @@ def classify_data_quality(
     yield_g: float | None,
     rating: int | None,
     taste_axis: str | None,
+    astringent: bool | None = None,
 ) -> str:
     """'measured' only when the engine has what it needs to learn from a shot.
 
     Calibration reads 'measured' rows exclusively, so this is the gate that
     keeps guessed or half-filled shots out of the physics.
     """
-    has_outcome = rating is not None or taste_axis is not None
+    # Drying is a report too: only True counts, False is just an unanswered box.
+    has_outcome = rating is not None or taste_axis is not None or astringent is True
     complete = (
         grind_clicks is not None
         and time_s is not None
@@ -176,6 +178,7 @@ def save_shot(db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest) -> B
             time_s=time_s,
             taste_axis=body.taste_axis,
             astringent=body.astringent,
+            rating=body.rating,
             brew_temp_c=body.brew_temp_c,
             preinfusion_s=body.preinfusion_s,
             pause_s=body.pause_s,
@@ -184,8 +187,9 @@ def save_shot(db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest) -> B
                 grind_clicks=grind_clicks,
                 time_s=time_s,
                 yield_g=body.yield_g,
-                rating=None,
+                rating=body.rating,
                 taste_axis=body.taste_axis,
+                astringent=body.astringent,
             ),
             image_path=os.path.basename(str(image_name)) if image_name else None,
         )
