@@ -30,6 +30,7 @@ from database.models import (
     BugReport,
     DialInLog,
     Equipment,
+    GearLookup,
     Recommendation,
     Upload,
 )
@@ -168,7 +169,7 @@ def purge_owner(db: Session, owner: str) -> None:
         .where(Equipment.owner == owner, ~used)
         .execution_options(synchronize_session=False)
     )
-    for model in (Equipment, Upload):
+    for model in (Equipment, GearLookup, Upload):
         db.execute(update(model).where(model.owner == owner).values(owner=None))
 
 

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from _db import AccountsTestCase
 from core.body_limit import MAX_BODY_BYTES, MAX_UPLOAD_BODY_BYTES, BodyLimit
+from test_api_flows import FlowTestCase
 
 _TOO_MUCH = {"detail": "That is too much to upload at once."}
 _FORM = {"Content-Type": "multipart/form-data; boundary=x"}
@@ -60,7 +61,7 @@ class TestBodyLimit(unittest.TestCase):
         self.assertEqual(response.json(), MAX_BODY_BYTES + 1)
 
 
-class TestInTheApp(AccountsTestCase):
+class TestInTheApp(FlowTestCase, AccountsTestCase):
     def upload(self, browser: Any, body: Any, path: str = "/api/analyze") -> Any:
         return browser.post(path, content=body, headers=_FORM)
 
@@ -96,6 +97,7 @@ class TestInTheApp(AccountsTestCase):
 
     def test_an_invited_person_may_upload_up_to_the_larger_limit(self) -> None:
         browser = self.sign_in()
+        self.make_setup(browser)
         big = self.upload(
             browser, _FORM_START + b"x" * (9 * 1024 * 1024) + b"\r\n--x--"
         )

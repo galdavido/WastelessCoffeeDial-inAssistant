@@ -287,7 +287,7 @@ def recommend(
         recipe = replace(recipe, notes=recipe.notes + (suggestion.note,))
 
     context_lines = [
-        f"Tier {tier} ({len(history)} measured shots on this setup, "
+        f"Tier {tier} ({len(history)} measured shots on this gear, "
         f"{len(bean_history)} of them on this coffee)."
     ]
     context_lines.extend(recipe.notes)

@@ -1,23 +1,6 @@
 {
   "components": {
     "schemas": {
-      "ActiveEquipmentOut": {
-        "additionalProperties": false,
-        "properties": {
-          "grinder": {
-            "$ref": "#/components/schemas/EquipmentNameOut"
-          },
-          "machine": {
-            "$ref": "#/components/schemas/EquipmentNameOut"
-          }
-        },
-        "required": [
-          "grinder",
-          "machine"
-        ],
-        "title": "ActiveEquipmentOut",
-        "type": "object"
-      },
       "AiSuggestionOut": {
         "additionalProperties": false,
         "description": "``POST /api/ai-suggestion``: the model's numbers, never the engine's.",
@@ -1048,25 +1031,6 @@
         "title": "EquipmentLibraryOut",
         "type": "object"
       },
-      "EquipmentNameOut": {
-        "additionalProperties": false,
-        "properties": {
-          "brand": {
-            "title": "Brand",
-            "type": "string"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          }
-        },
-        "required": [
-          "brand",
-          "model"
-        ],
-        "title": "EquipmentNameOut",
-        "type": "object"
-      },
       "EquipmentOut": {
         "additionalProperties": false,
         "description": "``setups.serialize_equipment``. Null capabilities are meaningful gaps.",
@@ -1761,6 +1725,170 @@
           "excluded_reason"
         ],
         "title": "FitShotOut",
+        "type": "object"
+      },
+      "GearInput": {
+        "properties": {
+          "grinder_id": {
+            "title": "Grinder Id",
+            "type": "integer"
+          },
+          "machine_id": {
+            "title": "Machine Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "grinder_id",
+          "machine_id"
+        ],
+        "title": "GearInput",
+        "type": "object"
+      },
+      "GearLookupInput": {
+        "properties": {
+          "brand": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Brand",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "grinder",
+              "espresso_machine"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "brand",
+          "model"
+        ],
+        "title": "GearLookupInput",
+        "type": "object"
+      },
+      "GearLookupOut": {
+        "additionalProperties": false,
+        "description": "A search for one product. ``values`` fills once ``status`` is done.",
+        "properties": {
+          "ahead": {
+            "title": "Ahead",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/GearLookupValueOut"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "ahead",
+          "values"
+        ],
+        "title": "GearLookupOut",
+        "type": "object"
+      },
+      "GearLookupValueOut": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "single_source": {
+            "title": "Single Source",
+            "type": "boolean"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "source_url",
+          "single_source"
+        ],
+        "title": "GearLookupValueOut",
+        "type": "object"
+      },
+      "GearOut": {
+        "additionalProperties": false,
+        "description": "What the user brews with; null until they have chosen.",
+        "properties": {
+          "can_look_up": {
+            "title": "Can Look Up",
+            "type": "boolean"
+          },
+          "grinder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EquipmentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "machine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EquipmentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "grinder",
+          "machine",
+          "can_look_up"
+        ],
+        "title": "GearOut",
         "type": "object"
       },
       "GrinderCapsOut": {
@@ -2724,129 +2852,6 @@
         "title": "ScanOut",
         "type": "object"
       },
-      "SetupInput": {
-        "properties": {
-          "grinder_id": {
-            "title": "Grinder Id",
-            "type": "integer"
-          },
-          "machine_id": {
-            "title": "Machine Id",
-            "type": "integer"
-          },
-          "name": {
-            "maxLength": 200,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "grinder_id",
-          "machine_id"
-        ],
-        "title": "SetupInput",
-        "type": "object"
-      },
-      "SetupOut": {
-        "additionalProperties": false,
-        "properties": {
-          "grinder": {
-            "$ref": "#/components/schemas/EquipmentOut"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "machine": {
-            "$ref": "#/components/schemas/EquipmentOut"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "grinder",
-          "machine"
-        ],
-        "title": "SetupOut",
-        "type": "object"
-      },
-      "SetupSavedOut": {
-        "additionalProperties": false,
-        "properties": {
-          "setup": {
-            "$ref": "#/components/schemas/SetupOut"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "setup"
-        ],
-        "title": "SetupSavedOut",
-        "type": "object"
-      },
-      "SetupSelectInput": {
-        "properties": {
-          "setup_id": {
-            "title": "Setup Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "setup_id"
-        ],
-        "title": "SetupSelectInput",
-        "type": "object"
-      },
-      "SetupSelectedOut": {
-        "additionalProperties": false,
-        "properties": {
-          "setup_id": {
-            "title": "Setup Id",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "setup_id"
-        ],
-        "title": "SetupSelectedOut",
-        "type": "object"
-      },
-      "SetupsOut": {
-        "additionalProperties": false,
-        "properties": {
-          "active_setup_id": {
-            "title": "Active Setup Id",
-            "type": "integer"
-          },
-          "setups": {
-            "items": {
-              "$ref": "#/components/schemas/SetupOut"
-            },
-            "title": "Setups",
-            "type": "array"
-          }
-        },
-        "required": [
-          "active_setup_id",
-          "setups"
-        ],
-        "title": "SetupsOut",
-        "type": "object"
-      },
       "StatusOut": {
         "additionalProperties": false,
         "properties": {
@@ -3431,25 +3436,6 @@
         "summary": "Get Bean Shots"
       }
     },
-    "/api/equipment": {
-      "get": {
-        "description": "The grinder and brewer of the active setup, by name.",
-        "operationId": "get_active_equipment_api_equipment_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActiveEquipmentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Active Equipment"
-      }
-    },
     "/api/equipment/library": {
       "get": {
         "operationId": "get_equipment_library_api_equipment_library_get",
@@ -3674,6 +3660,140 @@
           }
         },
         "summary": "Get Fit"
+      }
+    },
+    "/api/gear": {
+      "get": {
+        "description": "The current grinder and machine; null for a user who has not chosen.",
+        "operationId": "get_gear_api_gear_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Gear"
+      },
+      "put": {
+        "operationId": "set_gear_api_gear_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GearInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Gear"
+      }
+    },
+    "/api/gear/lookup": {
+      "post": {
+        "description": "Search for what a product can do, or return what was already found.",
+        "operationId": "look_up_api_gear_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GearLookupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearLookupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Look Up"
+      }
+    },
+    "/api/gear/lookup/{lookup_id}": {
+      "get": {
+        "description": "How a search is going. Anyone's: it says nothing about who asked.",
+        "operationId": "get_lookup_api_gear_lookup__lookup_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lookup_id",
+            "required": true,
+            "schema": {
+              "title": "Lookup Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearLookupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lookup"
       }
     },
     "/api/log-images/{image_name}": {
@@ -4012,184 +4132,6 @@
           }
         },
         "summary": "Update Dose"
-      }
-    },
-    "/api/setups": {
-      "get": {
-        "operationId": "get_setups_api_setups_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SetupsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Setups"
-      },
-      "post": {
-        "operationId": "create_setup_api_setups_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetupInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SetupSavedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Setup"
-      }
-    },
-    "/api/setups/active": {
-      "put": {
-        "operationId": "select_setup_api_setups_active_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetupSelectInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SetupSelectedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Select Setup"
-      }
-    },
-    "/api/setups/{setup_id}": {
-      "delete": {
-        "operationId": "delete_setup_api_setups__setup_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "setup_id",
-            "required": true,
-            "schema": {
-              "title": "Setup Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Setup"
-      },
-      "put": {
-        "operationId": "update_setup_api_setups__setup_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "setup_id",
-            "required": true,
-            "schema": {
-              "title": "Setup Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetupInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SetupSavedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Setup"
       }
     },
     "/api/version": {

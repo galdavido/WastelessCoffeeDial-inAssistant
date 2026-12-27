@@ -1,0 +1,25 @@
+# Optional overlay: lets another stack's app look gear up with the search engine
+# and the local model of the dev stack (its `lookup` profile, compose.yaml).
+#
+#   docker compose -f compose.accounts.yaml -f compose.lookup.yaml up -d --build
+#   docker compose -f compose.prod.yaml -f compose.lookup.yaml --env-file .env up -d --build
+#
+# Separate for the reason compose.admin.yaml is: the network belongs to the dev
+# stack, and an external network that does not exist is a hard startup failure:
+# bring the dev stack up first. While it is stopped only the lookup fails.
+services:
+  web:
+    environment:
+      WCDA_GEAR_LOOKUP: "1"
+      WCDA_SEARXNG_URL: http://searxng:8080
+      WCDA_OLLAMA_URL: http://ollama:11434
+    networks:
+      # Named again, because the accounts stack leaves it implicit. A stack that
+      # names its own network keeps that one as well.
+      - default
+      - lookup
+
+networks:
+  lookup:
+    external: true
+    name: wcda-lookup

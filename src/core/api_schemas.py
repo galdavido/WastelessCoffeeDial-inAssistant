@@ -373,21 +373,30 @@ class EquipmentOut(_Strict):
     spec_source: str | None
 
 
-class SetupOut(_Strict):
+class GearOut(_Strict):
+    """What the user brews with; null until they have chosen."""
+
+    grinder: EquipmentOut | None
+    machine: EquipmentOut | None
+    # Whether this server can search for what a new entry can do.
+    can_look_up: bool
+
+
+class GearLookupValueOut(_Strict):
+    field: str
+    value: bool | float | str
+    source_url: str
+    # Only one site says so.
+    single_source: bool
+
+
+class GearLookupOut(_Strict):
+    """A search for one product. ``values`` fills once ``status`` is done."""
+
     id: int
-    name: str
-    grinder: EquipmentOut
-    machine: EquipmentOut
-
-
-class EquipmentNameOut(_Strict):
-    brand: str
-    model: str
-
-
-class ActiveEquipmentOut(_Strict):
-    grinder: EquipmentNameOut
-    machine: EquipmentNameOut
+    status: Literal["queued", "running", "done", "failed"]
+    ahead: int
+    values: list[GearLookupValueOut]
 
 
 class EquipmentLibraryOut(_Strict):
@@ -398,21 +407,6 @@ class EquipmentLibraryOut(_Strict):
 class EquipmentSavedOut(_Strict):
     status: str
     equipment: EquipmentOut
-
-
-class SetupsOut(_Strict):
-    active_setup_id: int
-    setups: list[SetupOut]
-
-
-class SetupSavedOut(_Strict):
-    status: str
-    setup: SetupOut
-
-
-class SetupSelectedOut(_Strict):
-    status: str
-    setup_id: int
 
 
 class DoseOut(_Strict):

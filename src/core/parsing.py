@@ -107,6 +107,11 @@ def roast_level_ordinal(label: str | None) -> int | None:
     return _ROAST_ORDINALS.get(key)
 
 
+def is_latin(value: str) -> bool:
+    """Whether ``normalize_label`` keeps every letter of this."""
+    return all(normalize_label(char) for char in value if char.isalpha())
+
+
 def normalize_label(value: str) -> str:
     lowered = value.strip().lower()
     deaccented = (

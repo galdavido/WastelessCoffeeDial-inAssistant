@@ -15,17 +15,15 @@ from ai.web_lookup import (
     Answer,
     Fact,
     Finding,
-    LookupUnavailable,
     decide,
     excerpt_for,
     is_roasters_own,
     level_in,
     look_up,
-    parse_page,
     process_in,
-    require_public,
     supported_value,
 )
+from ai.web_tools import LookupUnavailable, parse_page, require_public
 from core import bean_lookup
 from core.bean_lookup import lookup_enabled, run, seconds_until
 

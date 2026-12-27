@@ -66,6 +66,7 @@ class TestInTheApp(FlowTestCase, AccountsTestCase):
 
     def test_over_the_limit_a_scan_says_what_to_do_instead(self) -> None:
         browser = self.sign_in()
+        self.make_setup(browser)
         with (
             patch("core.ai_budget.SCANS_A_DAY", 1),
             patch("core.routes.recipe.analyze_coffee_bag") as read,
@@ -79,6 +80,7 @@ class TestInTheApp(FlowTestCase, AccountsTestCase):
 
     def test_a_scan_still_gives_a_recipe_without_an_explanation_left(self) -> None:
         browser = self.sign_in()
+        self.make_setup(browser)
         with (
             patch("core.ai_budget.EXPLANATIONS_A_DAY", 0),
             patch("core.engine.write_rationale") as writer,

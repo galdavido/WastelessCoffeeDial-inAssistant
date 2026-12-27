@@ -15,13 +15,20 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from core.routes.common import STATIC_DIR
+from core.routes.common import STATIC_DIR, active_setup
 from core.web_server import app
+from database.models import BrewSetup
 
 client = TestClient(app)
 
 
 class TestWebAppWiring(unittest.TestCase):
+    def setUp(self) -> None:
+        # Someone who has chosen their gear: without it a recipe route answers
+        # 409 before it looks at anything else.
+        app.dependency_overrides[active_setup] = lambda: BrewSetup()
+        self.addCleanup(app.dependency_overrides.pop, active_setup)
+
     def test_healthz(self) -> None:
         response = client.get("/healthz")
         self.assertEqual(response.status_code, 200)
@@ -82,6 +89,37 @@ class TestWebAppWiring(unittest.TestCase):
         allowed = {"'/api/version'", "'/api/auth/' + name", "path"}
         self.assertEqual(set(bare), allowed)
         self.assertEqual(bare.count("path"), 1, "only apiFetch passes a path on")
+
+    def test_the_page_knows_gear_not_setups(self) -> None:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        for name, text in (("index.html", html), ("app.js", script)):
+            self.assertIsNone(re.search("setup", text, re.IGNORECASE), name)
+        self.assertIn("/api/gear", script)
+        for element in (
+            "gear-dialog",
+            "gear-grinder",
+            "gear-machine",
+            "settings-grinder",
+            "settings-machine",
+            "btn-add-grinder",
+            "btn-add-machine",
+        ):
+            self.assertEqual(html.count(f'id="{element}"'), 1, element)
+
+    def test_the_search_reports_to_a_screen_reader(self) -> None:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('id="btn-look-up"'), 1)
+        status = re.search(r'<[^>]*id="look-up-status"[^>]*>', html)
+        assert status is not None
+        self.assertIn('aria-live="polite"', status.group())
+
+    def test_every_element_the_script_asks_for_exists(self) -> None:
+        """on() and $() pass over a missing id in silence."""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        wanted = set(re.findall(r"(?:\bon|\$)\('([\w-]+)'", script))
+        self.assertEqual({i for i in wanted if f'id="{i}"' not in html}, set())
 
     def test_every_failure_can_be_reported(self) -> None:
         """showError notes what went wrong and offers the report form."""
@@ -239,15 +277,6 @@ class TestWebAppWiring(unittest.TestCase):
 
         values = resolve_log_values(LogDetailsInput(time_s=27.6), _Db(), "owner")
         self.assertEqual(values["time_s"], 28)
-
-    def test_setups_active_route_is_not_shadowed(self) -> None:
-        # PUT /api/setups/active must reach select_setup, not be captured by
-        # /api/setups/{setup_id} (which would parse "active" as an int).
-        response = client.put("/api/setups/active", json={})
-        self.assertEqual(response.status_code, 422)
-        # Shadowed, the complaint would be about the *path* ("active" is not
-        # an int); reaching select_setup, it is the missing body field.
-        self.assertEqual(response.json()["detail"][0]["loc"], ["body", "setup_id"])
 
 
 class TestRequestIdentity(unittest.TestCase):

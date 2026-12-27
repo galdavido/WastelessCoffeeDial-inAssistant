@@ -17,6 +17,7 @@ from core.bean_lookup import start_nightly
 from core.body_limit import BodyLimit
 from core.bug_reports import warn_if_reports_go_nowhere
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
+from core.gear_lookup import start_gear_lookups
 from core.housekeeping import start_housekeeping
 from core.mailer import warn_if_logging_codes
 from core.request_id import install_request_ids
@@ -51,10 +52,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         warn_if_reports_go_nowhere()
     warn_if_half_configured()
     nightly = start_nightly()
+    gear_lookups = start_gear_lookups()
     housekeeping = start_housekeeping()
     logger.info("Startup complete.")
     yield
-    for stop in (nightly, housekeeping):
+    for stop in (nightly, gear_lookups, housekeeping):
         if stop is not None:
             stop.set()
 

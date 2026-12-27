@@ -22,9 +22,12 @@ from ai.web_lookup import (
     FACTS,
     Answer,
     Fact,
-    LookupUnavailable,
     look_up,
+)
+from ai.web_tools import (
+    LookupUnavailable,
     lookup_configured,
+    model_lock,
     prepare_model,
     release_model,
 )
@@ -148,11 +151,12 @@ def run(
 
 
 def run_with_model(**options: Any) -> int:
-    try:
-        prepare_model()
-        return run(**options)
-    finally:
-        release_model()
+    with model_lock:
+        try:
+            prepare_model()
+            return run(**options)
+        finally:
+            release_model()
 
 
 def seconds_until(hour: int, now: datetime) -> float:

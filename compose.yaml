@@ -59,6 +59,8 @@ services:
       # Nightly search for a missing roast level or process. Needs the two
       # services of the `lookup` profile below.
       WCDA_BEAN_LOOKUP: ${WCDA_BEAN_LOOKUP:-}
+      # "Look up the details" when adding a grinder or a machine; same services.
+      WCDA_GEAR_LOOKUP: ${WCDA_GEAR_LOOKUP:-}
       WCDA_SEARXNG_URL: http://searxng:8080
       WCDA_OLLAMA_URL: http://ollama:11434
     depends_on:
@@ -105,12 +107,15 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # The bean lookup's own search engine and language model, so that it depends
-  # on no paid API. Started only with COMPOSE_PROFILES=lookup in .env. Neither
-  # publishes a port: only `web` talks to them.
+  # The lookups' own search engine and language model, so that they depend on no
+  # paid API. Started only with COMPOSE_PROFILES=lookup in .env. Neither
+  # publishes a port: `web` talks to them here, and another stack's `web` over
+  # the `lookup` network (compose.lookup.yaml). No database may ever join that
+  # one, nor this stack's `web`, which asks nobody to sign in.
   searxng:
     image: searxng/searxng:2026.12.26-34c191342
     profiles: [lookup]
+    networks: [default, lookup]
     restart: unless-stopped
     environment:
       # Signs browser sessions, of which there are none here.
@@ -127,6 +132,7 @@ services:
   ollama:
     image: ollama/ollama:0.40.26
     profiles: [lookup]
+    networks: [default, lookup]
     restart: unless-stopped
     environment:
       # Every page is a new prompt. llama.cpp would keep each one in RAM (up to
@@ -161,3 +167,7 @@ volumes:
   postgres_data:
   log_images:
   ollama_models:
+
+networks:
+  lookup:
+    name: wcda-lookup

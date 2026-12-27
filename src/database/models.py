@@ -219,6 +219,31 @@ class Upload(Base):
     )
 
 
+class GearLookup(Base):
+    """One search for what a product can do, shared by everyone who asks."""
+
+    __tablename__ = "gear_lookups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Who asked, for the daily limit. NULL once their account is deleted.
+    owner: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String)
+    # The names without case, accents and spacing: what makes two asks the same.
+    brand_key: Mapped[str] = mapped_column(String)
+    model_key: Mapped[str] = mapped_column(String)
+    brand: Mapped[str] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)  # queued, running, done, failed
+    # Times it was started since it was last asked for.
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # {field: {value, source_url, single_source}}
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 # 4. Simple key-value settings table for app preferences.
 # Settings are per-owner: active_setup_id and default_dose_g were global
 # singletons before multi-user, so the unique key is (owner, key), not key

@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -16,6 +17,10 @@ from pydantic import (
 # Names typed by a person: a coffee, a roaster, a grinder, a setup. The cap is
 # far above anything real and only stops a runaway paste reaching the table.
 Name = Annotated[str, Field(max_length=200)]
+# Goes out to search engines and into a prompt, so it is kept short.
+ProductName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
 PositiveGrams = Annotated[float, Field(gt=0)]
 
 
@@ -100,14 +105,15 @@ class DoseUpdate(BaseModel):
     dose_g: PositiveGrams
 
 
-class SetupInput(BaseModel):
-    name: Name
+class GearInput(BaseModel):
     grinder_id: int
     machine_id: int
 
 
-class SetupSelectInput(BaseModel):
-    setup_id: int
+class GearLookupInput(BaseModel):
+    type: Literal["grinder", "espresso_machine"]
+    brand: ProductName
+    model: ProductName
 
 
 class EquipmentInput(BaseModel):

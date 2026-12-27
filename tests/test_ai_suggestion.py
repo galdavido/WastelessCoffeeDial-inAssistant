@@ -117,6 +117,7 @@ class TestTheRoute(FlowTestCase):
         return next(e["bean_id"] for e in entries if e["bean_name"] == name)
 
     def test_it_is_absent_unless_switched_on(self) -> None:
+        self.make_setup()
         with patch.dict(os.environ, {"WCDA_AI_SUGGESTION": ""}):
             self.assertFalse(self.ok(self.api.get("/api/version"))["ai_suggestion"])
             response = self.api.post("/api/ai-suggestion", json={"bean_id": 1})
@@ -124,7 +125,7 @@ class TestTheRoute(FlowTestCase):
         self.assertTrue(self.ok(self.api.get("/api/version"))["ai_suggestion"])
 
     def test_the_model_sees_gear_coffee_and_similar_roasts_only(self) -> None:
-        self.make_setup()
+        gear = self.make_setup()
         light = self._coffee("Kochere", "Light", "20")
         self._coffee("Sidamo", "Medium-Light", "22")
         self._coffee("Santos", "Dark", "30")
@@ -141,8 +142,10 @@ class TestTheRoute(FlowTestCase):
         self.assertEqual(similar[0]["shots"][0]["grinder"], "Test Hand grinder")
         self.assertEqual(body["similar_coffees"], 1)
 
-        # On a new setup with another grinder the same coffees still count.
-        self.make_setup()
+        # On another grinder the same coffees still count.
+        other = {"type": "grinder", "brand": "Test", "model": "Other grinder"}
+        added = self.ok(self.api.post("/api/equipment/library", json=other))
+        self.choose(added["equipment"], gear["machine"])
         self.ok(self.api.post("/api/ai-suggestion", json={"bean_id": light}))
         self.assertEqual(self.facts["shots_of_this_coffee"], [])
         self.assertEqual([c["name"] for c in self.facts["similar_coffees"]], ["Sidamo"])
@@ -253,12 +256,6 @@ class TestTheRoute(FlowTestCase):
         self.make_setup()
         bean_id = self._coffee("Kochere", "Light", "20")
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
-
-    def test_a_setup_that_only_scanned_a_bag_can_be_deleted(self) -> None:
-        self.make_setup()
-        setup = self.make_setup()
-        self.scan()
-        self.ok(self.api.delete(f"/api/setups/{setup['id']}"))
 
     def test_no_usable_answer_is_a_503_and_stores_nothing(self) -> None:
         self.make_setup()
