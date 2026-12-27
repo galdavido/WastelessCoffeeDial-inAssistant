@@ -1122,7 +1122,10 @@ class TestPhotoOwnership(FlowTestCase):
     def test_only_the_owner_can_open_a_photo(self) -> None:
         self.make_setup()
         url = f"/api/log-images/{self.scan()['coffee_data']['image_name']}"
-        self.assertEqual(self.api.get(url).status_code, 200)
+        mine = self.api.get(url)
+        self.assertEqual(mine.status_code, 200)
+        # Asked for again each time, so none is shown after signing out.
+        self.assertEqual(mine.headers["cache-control"], "private, no-cache")
         self.assertEqual(self.another_user().get(url).status_code, 404)
 
     def test_a_shot_cannot_claim_another_users_photo(self) -> None:

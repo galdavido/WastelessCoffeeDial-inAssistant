@@ -5,8 +5,11 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -14,8 +17,10 @@ from unittest.mock import patch
 from _db import AccountsTestCase, Seeded
 from core.account_data import owned_models
 from core.accounts import owner_for
-from core.housekeeping import run_housekeeping, start_housekeeping
+from core.housekeeping import run_housekeeping, start_housekeeping, sweep_soon
 from core.uploads import uploads_dir
+from database.database import SessionLocal
+from database.models import DialInLog
 from test_api_flows import FlowTestCase
 
 
@@ -128,6 +133,44 @@ class TestDeletion(AccountDataTestCase):
         self.assertNotEqual(self.owner(again), owner)
         self.assertEqual(self.ok(again.get("/api/logs"))["entries"], [])
 
+    def test_deleting_does_not_reset_the_sending_limits(self) -> None:
+        """Or signing up and deleting in a loop could mail without end."""
+        email = self.new_email()
+        browser = self.sign_in(email)
+        body = self.delete_body(browser)
+        self.age_codes(2)
+        # A sign-in code still in the inbox must not bring the account back.
+        pending = self.ok(self.browser().post("/api/auth/code", json={"email": email}))
+        pending["code"] = self.mail[-1][1]
+        count = "SELECT count(*) FROM auth_challenges"
+        before = self.sql(count)
+        self.ok(self.delete(browser, body))
+        self.assertEqual(self.sql(count), before)
+        again = self.browser().post("/api/auth/code", json={"email": email})
+        self.assertEqual(again.status_code, 429)
+        used = self.browser().post("/api/auth/verify", json=pending)
+        self.assertEqual(used.status_code, 400)
+
+    def test_a_shot_being_saved_meanwhile_does_not_stop_it(self) -> None:
+        browser, owner, _ = self.full_account()
+        body = self.delete_body(browser)
+        with SessionLocal() as other_device, ThreadPoolExecutor(1) as pool:
+            shot = other_device.query(DialInLog).filter_by(owner=owner).one()
+            copy = {
+                column.key: getattr(shot, column.key)
+                for column in DialInLog.__table__.columns
+                if column.key != "id"
+            }
+            other_device.add(DialInLog(**copy))
+            other_device.flush()
+            deletion = pool.submit(self.delete, browser, body)
+            time.sleep(0.5)
+            other_device.commit()
+            self.ok(deletion.result(timeout=20))
+        self.assertEqual(set(self.rows(owner).values()), {0})
+        # What is saved later still is swept up within minutes, not a day.
+        self.sweep_soon.assert_called_once_with()
+
     def test_only_a_fresh_delete_code_of_your_own_will_do(self) -> None:
         email = self.new_email()
         mine, owner, _ = self.full_account(email)
@@ -170,7 +213,28 @@ class TestDeletion(AccountDataTestCase):
                         self.assertEqual(response.status_code, 404)
 
 
+class TestTheClaimInstructions(unittest.TestCase):
+    def test_moving_rows_to_a_login_moves_every_owned_table(self) -> None:
+        """A table left out of that SQL keeps its rows out of the new login's
+        sight -- which is how the bag photos would have vanished."""
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "docs" / "tailscale-setup.md").read_text(encoding="utf-8")
+        moved = set(re.findall(r"^UPDATE (\w+) +SET owner = '<login>'", text, re.M))
+        self.assertEqual(moved, {model.__tablename__ for model in owned_models()})
+
+
 class TestHousekeeping(AccountDataTestCase):
+    def test_a_deletion_is_followed_by_a_sweep_of_its_own(self) -> None:
+        with patch("core.housekeeping.threading.Timer") as timer:
+            sweep_soon()
+        delay, action = timer.call_args.args
+        # Longer than the slowest request, a scan with its 45 s budget.
+        self.assertTrue(60 <= delay <= 300, delay)
+        timer.return_value.start.assert_called_once_with()
+        late = Seeded(owner_for(f"gone-{self.new_email()}"))
+        action()
+        self.assertEqual(set(self.rows(late.owner).values()), {0})
+
     def age_upload(self, photo: Path, days: float) -> None:
         self.sql(
             "UPDATE uploads SET created_at = now() - make_interval(secs => :s) "

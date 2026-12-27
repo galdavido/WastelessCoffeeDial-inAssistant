@@ -24,6 +24,7 @@ from .uploads import remove_released_photos
 logger = logging.getLogger("wcda.housekeeping")
 
 _EVERY_S = 24 * 3600
+_AFTER_DELETION_S = 120
 KEEP_CODES = timedelta(hours=24)
 KEEP_UNUSED_PHOTOS = timedelta(days=7)
 
@@ -68,6 +69,13 @@ def run_housekeeping() -> None:
         remove_released_photos(db)
 
 
+def _sweep_quietly() -> None:
+    try:
+        run_housekeeping()
+    except Exception:
+        logger.exception("housekeeping failed")
+
+
 def start_housekeeping() -> threading.Event | None:
     """Run now and every day in a daemon thread; set the event to stop."""
     if auth_mode() != "accounts":
@@ -76,12 +84,20 @@ def start_housekeeping() -> threading.Event | None:
 
     def loop() -> None:
         while True:
-            try:
-                run_housekeeping()
-            except Exception:
-                logger.exception("housekeeping failed")
+            _sweep_quietly()
             if stop.wait(_EVERY_S):
                 return
 
     threading.Thread(target=loop, name="housekeeping", daemon=True).start()
     return stop
+
+
+def sweep_soon() -> None:
+    """Sweep again shortly after an account is deleted.
+
+    A request that was already running for it, such as a scan, can still save
+    something. By then even the slowest has finished.
+    """
+    timer = threading.Timer(_AFTER_DELETION_S, _sweep_quietly)
+    timer.daemon = True
+    timer.start()

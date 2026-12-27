@@ -26,6 +26,7 @@ from ..api_schemas import CodeSentOut, StatusOut
 from ..auth import accounts_only, current_account
 from ..auth_codes import TooManyCodes, issue_code, normalise_email, redeem_code
 from ..db_session import get_db
+from ..housekeeping import sweep_soon
 from ..mailer import MailError, Purpose
 from ..uploads import owned_photos
 from ..web_schemas import CodeInput, EmailInput
@@ -151,5 +152,6 @@ def remove_account(
         delete_account(db, account)
     except Exception as exc:
         raise server_error(exc, "delete the account") from exc
+    sweep_soon()
     _clear_cookie(response)
     return {"status": "deleted"}

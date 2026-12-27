@@ -366,4 +366,6 @@ def get_log_image(
     # Someone else's photo answers exactly like one that does not exist.
     if not owns_upload(db, owner, image_name) or not path.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(path)
+    # Checked again on each use, so a shared cache or a signed-out browser never
+    # shows it to somebody else.
+    return FileResponse(path, headers={"Cache-Control": "private, no-cache"})

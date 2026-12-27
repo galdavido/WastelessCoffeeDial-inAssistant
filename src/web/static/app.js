@@ -185,11 +185,51 @@ function getApiErrorMessage(payload, fallback) {
 let authMode = null;
 /* Whose data this page has been showing, and whether it has shown any. */
 let accountEmail = null;
+let accountOwner = null;
 let usedAccount = false;
 let signInWait = null;
 let signInDone = null;
 let signInsSoFar = 0;
-let signInChallenge = null;
+/* The code on its way: { id, email, sentAt }. Kept across reloads, because a
+   phone may drop the app while its owner is in the mail app reading the code.
+   It is no use to anyone without that code. */
+const PENDING_CODE = 'wcda-pending-code';
+const CODE_LIFETIME_MS = 10 * 60_000;
+const RESEND_AFTER_MS = 60_000;
+let pendingCode = null;
+
+function rememberCode(pending) {
+  pendingCode = pending;
+  try {
+    if (pending) localStorage.setItem(PENDING_CODE, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_CODE);
+  } catch {
+    // Storage is off: the code still works until the page is reloaded.
+  }
+}
+
+function recallCode() {
+  try {
+    pendingCode ??= JSON.parse(localStorage.getItem(PENDING_CODE));
+  } catch {
+    pendingCode = null;
+  }
+  const age = Date.now() - (pendingCode?.sentAt ?? 0);
+  if (!(age >= 0 && age < CODE_LIFETIME_MS)) rememberCode(null);
+  return pendingCode;
+}
+
+async function requestCode(email) {
+  const data = await authPost('code', { email });
+  rememberCode({ id: data.challenge_id, email, sentAt: Date.now() });
+}
+
+function showCodeStep() {
+  $('signin-sent-to').textContent = pendingCode.email;
+  showSignInStep('code');
+  countDownResend();
+  $('signin-code').focus();
+}
 let resendTimer = null;
 
 async function getAuthMode() {
@@ -209,7 +249,12 @@ async function getAuthMode() {
    saved is saved. In the other modes it is plain fetch. */
 async function apiFetch(path, options) {
   const signInsBefore = signInsSoFar;
-  const res = await fetch(path, options);
+  // Says whose page this is, so the server can refuse it if another tab has
+  // signed in as somebody else since.
+  const sent = accountOwner
+    ? { ...options, headers: { ...options?.headers, 'X-WCDA-Account': accountOwner } }
+    : options;
+  const res = await fetch(path, sent);
   if (res.ok) usedAccount = true;
   if (res.status !== 401 || (await getAuthMode()) !== 'accounts') return res;
   // Someone may have signed in while this answer was on its way.
@@ -224,7 +269,8 @@ function signIn() {
     showSignInStep('email');
     $('signin-email').value = accountEmail ?? '';
     showSignInLayer(true);
-    $('signin-email').focus();
+    if (recallCode()) showCodeStep();
+    else $('signin-email').focus();
   });
   return signInWait;
 }
@@ -275,7 +321,7 @@ async function runStep(button, errorEl, action) {
 function countDownResend() {
   clearInterval(resendTimer);
   const button = $('btn-signin-resend');
-  const until = Date.now() + 60_000;
+  const until = pendingCode.sentAt + RESEND_AFTER_MS;
   const tick = () => {
     const left = Math.ceil((until - Date.now()) / 1000);
     button.disabled = left > 0;
@@ -292,19 +338,21 @@ on('signin-email-form', 'submit', (event) => {
   event.preventDefault();
   const email = $('signin-email').value.trim().toLowerCase();
   runStep($('btn-signin-send'), $('signin-email-error'), async () => {
-    signInChallenge = (await authPost('code', { email })).challenge_id;
-    $('signin-sent-to').textContent = email;
-    showSignInStep('code');
-    countDownResend();
-    $('signin-code').focus();
+    const recent = recallCode();
+    // Back to the code that is already on its way, if it only just left.
+    if (recent?.email !== email || Date.now() - recent.sentAt >= RESEND_AFTER_MS) {
+      await requestCode(email);
+    }
+    showCodeStep();
   });
 });
 
 on('signin-code-form', 'submit', (event) => {
   event.preventDefault();
-  const email = $('signin-sent-to').textContent;
+  const { id, email } = pendingCode;
   runStep($('btn-signin-verify'), $('signin-code-error'), async () => {
-    await authPost('verify', { challenge_id: signInChallenge, code: $('signin-code').value });
+    await authPost('verify', { challenge_id: id, code: $('signin-code').value });
+    rememberCode(null);
     if (usedAccount && email !== accountEmail) {
       // Another person's page. What is half-entered on it is not theirs to
       // save, so start over instead of sending the waiting requests again.
@@ -321,9 +369,9 @@ on('signin-code-form', 'submit', (event) => {
 });
 
 on('btn-signin-resend', 'click', () => {
-  const email = $('signin-sent-to').textContent;
+  const { email } = pendingCode;
   runStep($('btn-signin-resend'), $('signin-code-error'), async () => {
-    signInChallenge = (await authPost('code', { email })).challenge_id;
+    await requestCode(email);
     showToast('Sent again. Use the code in the newest e-mail.');
   }).then(() => {
     if (!$('signin-code-error').textContent) countDownResend();
@@ -2099,7 +2147,10 @@ async function loadAccount() {
     if (!res.ok) return;
     const data = await res.json();
     if (data.auth_mode === 'single' || !data.owner) return;
-    accountEmail = data.email;
+    if (data.auth_mode === 'accounts') {
+      accountEmail = data.email;
+      accountOwner = data.owner;
+    }
     $('account-owner').textContent = data.email ?? data.owner;
     // Signing out, downloading and deleting exist in accounts mode only.
     $('account-actions').hidden = data.auth_mode !== 'accounts';

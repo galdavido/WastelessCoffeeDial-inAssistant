@@ -40,6 +40,8 @@ class MailerTestCase(unittest.TestCase):
     def sent(self, purpose: Purpose) -> tuple[str, str]:
         send_code(_TO, _CODE, purpose)
         message = self.server.send_message.call_args.args[0]
+        # Not left to smtplib to read out of the header.
+        self.assertEqual(self.server.send_message.call_args.kwargs["to_addrs"], [_TO])
         self.assertEqual(message["To"], _TO)
         self.assertEqual(message["From"], _ENV["WCDA_MAIL_FROM"])
         return message["Subject"], message.get_content()

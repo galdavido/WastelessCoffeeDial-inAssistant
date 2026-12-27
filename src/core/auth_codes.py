@@ -29,9 +29,11 @@ PER_EMAIL_HOUR = 5
 PER_IP_HOUR = 20
 
 _MAX_EMAIL_CHARS = 254
-# Deliberately plain: the mail arriving is the real check. No whitespace, which
-# also keeps line breaks out of a mail header.
-_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@.]+(\.[^\s@.]+)+")
+# Plain addresses only. The rarer legal forms -- comments, quotes, a name in
+# front -- would let one inbox be written as any number of different addresses,
+# each with a limit of its own.
+_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+_EMAIL_RE = re.compile(rf"[a-z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(\.{_LABEL})+")
 # Any fixed number: it makes "count, then insert" one step for the whole server.
 _ISSUE_LOCK = 1_600_016
 
@@ -44,11 +46,7 @@ class TooManyCodes(Exception):
 
 def normalise_email(raw: str) -> str:
     email = raw.strip().lower()
-    if (
-        len(email) > _MAX_EMAIL_CHARS
-        or not email.isascii()
-        or not _EMAIL_RE.fullmatch(email)
-    ):
+    if len(email) > _MAX_EMAIL_CHARS or not _EMAIL_RE.fullmatch(email):
         raise ValueError("not an e-mail address")
     return email
 
@@ -72,7 +70,8 @@ def _network(ip: str | None) -> str:
 
 
 def _enforce_limits(db: Session, email: str, ip_hash: str, now: datetime) -> None:
-    by_email = AuthChallenge.email == email
+    # Under its digest too, where a deleted account leaves its codes.
+    by_email = AuthChallenge.email.in_([email, _digest("email", email)])
     limits: tuple[tuple[ColumnElement[bool], timedelta, int], ...] = (
         (by_email, timedelta(minutes=1), PER_EMAIL_MINUTE),
         (by_email, timedelta(hours=1), PER_EMAIL_HOUR),
@@ -128,6 +127,20 @@ def issue_code(db: Session, email: str, ip: str | None, purpose: Purpose) -> str
         db.commit()
         raise
     return challenge_id
+
+
+def forget_address(db: Session, email: str) -> None:
+    """Take an address off its codes, and end them. The caller commits.
+
+    The rows stay for their 24 hours, as a digest: they are what the limits
+    count, and deleting an account must not hand out a fresh allowance.
+    """
+    db.execute(
+        update(AuthChallenge)
+        .where(AuthChallenge.email == email)
+        .values(email=_digest("email", email), used_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
 
 
 def redeem_code(

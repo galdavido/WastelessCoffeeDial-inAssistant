@@ -14,6 +14,14 @@ from core.mailer import MailError, Purpose
 from database.database import SessionLocal
 from test_api_flows import FlowTestCase
 
+_COFFEE = {
+    "roaster": "R",
+    "name": "N",
+    "origin": "O",
+    "process": "Washed",
+    "roast_level": "Light",
+}
+
 _IP = "203.0.113.7"
 
 
@@ -117,6 +125,8 @@ class TestCodes(CodeTestCase):
 
     def test_addresses_are_tidied_the_same_way_every_time(self) -> None:
         self.assertEqual(normalise_email(" Anna@Example.COM "), "anna@example.com")
+        for good in ("o'neil+coffee_1@mail.my-shop.co.uk", "a.b-c@x.io"):
+            self.assertEqual(normalise_email(good), good)
         for bad in (
             "",
             "anna",
@@ -127,6 +137,16 @@ class TestCodes(CodeTestCase):
             "a b@example.com",
             "anna@example.com\nBcc: x@example.com",
             "a@b@example.com",
+            # A mail header reads all of these as x@example.com: one inbox, any
+            # number of "different" addresses to get around its limit.
+            "a,x@example.com",
+            "a<x@example.com>",
+            "(a)x@example.com",
+            "a;x@example.com",
+            '"a"x@example.com',
+            "anna\x00@example.com",
+            "anna@-example.com",
+            "anna@exa_mple.com",
             "ann\u00e1@example.com",
             f"{'a' * 250}@example.com",
         ):
@@ -320,6 +340,23 @@ class TestSessions(AccountsTestCase):
 
 
 class TestIsolation(FlowTestCase, AccountsTestCase):
+    def test_a_page_of_another_account_cannot_save_into_this_one(self) -> None:
+        """Two tabs share one cookie: signing in on one must not redirect the
+        shot still open on the other."""
+        old_tab = self.ok(self.sign_in().get("/api/whoami"))["owner"]
+        browser = self.sign_in()
+        shot = {"coffee_data": dict(_COFFEE), "actual_grind": "20"}
+        refused = browser.post(
+            "/api/feedback", json=shot, headers={"X-WCDA-Account": old_tab}
+        )
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("Reload", refused.json()["detail"])
+        self.assertEqual(self.ok(browser.get("/api/logs"))["entries"], [])
+        mine = self.ok(browser.get("/api/whoami"))["owner"]
+        self.ok(
+            browser.post("/api/feedback", json=shot, headers={"X-WCDA-Account": mine})
+        )
+
     def test_a_second_account_reaches_nothing_of_the_first(self) -> None:
         mine, theirs = self.sign_in(), self.sign_in()
         setup = self.make_setup(mine)

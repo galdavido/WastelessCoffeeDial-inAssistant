@@ -45,6 +45,8 @@ DEFAULT_MAIL_DAILY_CAP = 200
 
 # Header set by `tailscale serve` from the authenticated tailnet identity.
 _IDENTITY_HEADER = "Tailscale-User-Login"
+# Accounts mode: whose data the page asking is showing. Never an identity.
+_PAGE_OWNER_HEADER = "X-WCDA-Account"
 
 
 def auth_mode() -> str:
@@ -101,6 +103,14 @@ def current_account(request: Request, db: Session = Depends(get_db)) -> Account:
     account = session_account(db, token) if token else None
     if account is None:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
+    # Tabs share the cookie, so a page can outlive the sign-in it came from.
+    # It says whose it is; what is on it must not be saved to anyone else.
+    page_owner = request.headers.get(_PAGE_OWNER_HEADER)
+    if page_owner and page_owner != owner_for(account.id):
+        raise HTTPException(
+            status_code=409,
+            detail="Another account is signed in here now. Reload the page.",
+        )
     return account
 
 

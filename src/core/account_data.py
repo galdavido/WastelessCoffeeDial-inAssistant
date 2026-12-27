@@ -17,13 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database.database import Base
 from database.models import (
     Account,
     AppSetting,
-    AuthChallenge,
     AuthSession,
     Bean,
     BrewSetup,
@@ -34,11 +34,13 @@ from database.models import (
 )
 
 from .accounts import owner_for
+from .auth_codes import forget_address
 from .uploads import remove_released_photos
 
 logger = logging.getLogger("wcda.account")
 
 _CHUNK = 64 * 1024
+_DELETE_TRIES = 3
 
 
 def owned_models() -> list[Any]:
@@ -158,7 +160,7 @@ def purge_owner(db: Session, owner: str) -> None:
 
 
 def delete_account_row(db: Session, account_id: str, email: str) -> None:
-    db.execute(delete(AuthChallenge).where(AuthChallenge.email == email))
+    forget_address(db, email)
     db.execute(delete(AuthSession).where(AuthSession.account_id == account_id))
     db.execute(delete(Account).where(Account.id == account_id))
 
@@ -166,13 +168,21 @@ def delete_account_row(db: Session, account_id: str, email: str) -> None:
 def delete_account(db: Session, account: Account) -> None:
     """All of it in one transaction, then the photo files."""
     account_id, email = account.id, account.email
-    try:
-        purge_owner(db, owner_for(account_id))
-        delete_account_row(db, account_id, email)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    for attempt in range(1, _DELETE_TRIES + 1):
+        try:
+            purge_owner(db, owner_for(account_id))
+            delete_account_row(db, account_id, email)
+            db.commit()
+            break
+        except IntegrityError:
+            # Another device was saving a shot, which now exists and can be
+            # deleted with the rest. Their code is used up, so try again here.
+            db.rollback()
+            if attempt == _DELETE_TRIES:
+                raise
+        except Exception:
+            db.rollback()
+            raise
     # The id alone, for repeating deletions after a backup is restored.
     logger.info("account deleted: %s", account_id)
     try:

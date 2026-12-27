@@ -80,7 +80,7 @@ def send_code(email: str, code: str, purpose: Purpose) -> None:
                 server.starttls(context=ssl.create_default_context())
             if user:
                 server.login(user, os.getenv("WCDA_SMTP_PASSWORD", ""))
-            server.send_message(message)
+            server.send_message(message, to_addrs=[email])
     except (smtplib.SMTPException, OSError) as exc:
         # The type only: the text of an SMTP error can quote the address.
         logger.warning("could not send a code: %s", type(exc).__name__)

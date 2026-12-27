@@ -146,7 +146,7 @@ and to the `delete` purpose. Accounts mode only: on dev and friends the route
 is a 404, so real history cannot be wiped by it.
 
 It is immediate and permanent, in one transaction: settings, shots,
-recommendations, coffees, setups, own equipment, challenges, all sessions,
+recommendations, coffees, setups, own equipment, all sessions, and the address on any codes (kept 24 hours as a digest, for the limits),
 then the account. An equipment entry somebody else still uses would only lose
 its owner; in this mode that should not occur.
 

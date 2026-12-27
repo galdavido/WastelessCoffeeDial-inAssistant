@@ -143,6 +143,10 @@ class AccountsTestCase(DatabaseTestCase):
         mailer = patch("core.auth_codes.send_code", catch)
         mailer.start()
         self.addCleanup(mailer.stop)
+        # Or a sweep would start minutes later, in the middle of another test.
+        sweep = patch("core.routes.account.sweep_soon")
+        self.sweep_soon = sweep.start()
+        self.addCleanup(sweep.stop)
         # The limits count what earlier tests sent, too.
         self.sql("DELETE FROM auth_challenges")
 
