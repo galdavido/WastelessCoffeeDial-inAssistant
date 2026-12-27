@@ -347,7 +347,7 @@ async function apiFetch(path, options) {
   // Says whose page this is, so the server can refuse it if another tab has
   // signed in as somebody else since.
   const sent = accountOwner
-    ? { ...options, headers: { ...options?.headers, 'X-WCDA-Account': accountOwner } }
+    ? { ...options, headers: { 'X-WCDA-Account': accountOwner, ...options?.headers } }
     : options;
   // Without its query, which can hold what somebody typed.
   const what = `${options?.method ?? 'GET'} ${path.split('?')[0]}`;
@@ -2525,10 +2525,33 @@ async function saveFeedback(worked) {
 
 /* ── Reporting a problem (accounts mode only) ───────────────────────────── */
 let reportsEnabled = false;
-/* What the open form will send, fixed when it opened: { id, details }. */
+/* What the open form will send, fixed when it opened: { id, details }, and
+   whose report it is. */
 let reportDraft = null;
+let reportOwner = null;
 let reportFiles = [];
 const MAX_SCREENSHOTS = 3;
+
+/* Who used the app last, so that a page opened without a connection knows
+   whose report it is keeping. */
+const REPORT_OWNER = 'wcda-report-owner';
+
+function lastOwner() {
+  try {
+    return localStorage.getItem(REPORT_OWNER);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOwner(owner) {
+  try {
+    if (owner) localStorage.setItem(REPORT_OWNER, owner);
+    else localStorage.removeItem(REPORT_OWNER);
+  } catch {
+    // Storage is off: reports are not kept while offline.
+  }
+}
 
 function setReporting(enabled) {
   reportsEnabled = enabled;
@@ -2569,6 +2592,7 @@ function reportDetails() {
 /* What was typed or picked stays if the form is closed without sending. */
 function openReport() {
   hideToast();
+  reportOwner = accountOwner ?? lastOwner();
   reportDraft = { id: crypto.randomUUID(), details: reportDetails() };
   $('report-details').textContent = JSON.stringify(reportDraft.details, null, 2);
   $('report-more').open = false;
@@ -2602,12 +2626,84 @@ function renderReportFiles() {
   $('btn-report-add').hidden = reportFiles.length >= MAX_SCREENSHOTS;
 }
 
-function postReport(report, files) {
+function postReport(owner, report, files) {
   const body = new FormData();
   body.append('report', JSON.stringify(report));
   files.forEach((file, i) => body.append('screenshots', file, `screenshot-${i + 1}`));
-  return apiFetch('/api/reports', { method: 'POST', body });
+  // Refused if somebody else has signed in here since it was written.
+  const headers = owner ? { 'X-WCDA-Account': owner } : {};
+  return apiFetch('/api/reports', { method: 'POST', body, headers });
 }
+
+/* Reports that could not be sent yet, screenshots included, by their id. */
+function keptReports(mode, action) {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open('wcda-reports', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('reports', { keyPath: 'id' });
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const work = db.transaction('reports', mode);
+      const request = action(work.objectStore('reports'));
+      work.oncomplete = () => { db.close(); resolve(request.result); };
+      work.onabort = () => { db.close(); reject(work.error); };
+    };
+  });
+}
+
+/* Copies the pictures: the phone may move or delete the originals. */
+async function keepReport(owner, report, files) {
+  const pictures = await Promise.all(files.map(async (file) => (
+    { type: file.type, data: await file.arrayBuffer() }
+  )));
+  await keptReports('readwrite', (store) => store.put({ id: report.id, owner, report, pictures }));
+}
+
+function dropReport(id) {
+  return keptReports('readwrite', (store) => store.delete(id));
+}
+
+let sendingReports = false;
+
+/* Only this account's: another person's wait until they are back. */
+async function sendWaitingReports() {
+  if (sendingReports || !reportsEnabled || !accountOwner) return;
+  sendingReports = true;
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    for (const { id, owner, report, pictures } of kept) {
+      if (owner !== accountOwner) continue;
+      const files = pictures.map(({ type, data }) => new Blob([data], { type }));
+      const { ok, status } = await postReport(owner, report, files);
+      if (ok) {
+        await dropReport(id);
+        showToast('Your saved report was sent.');
+      } else if ([400, 413, 422].includes(status)) {
+        // It would be refused every time.
+        await dropReport(id);
+        showToast('A saved report could not be sent.');
+      }
+    }
+  } catch {
+    // Still no connection, or no storage: next time.
+  } finally {
+    sendingReports = false;
+  }
+}
+
+async function forgetReports(owner) {
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    await Promise.all(kept.filter((r) => r.owner === owner).map((r) => dropReport(r.id)));
+  } catch {
+    // Without storage there are none.
+  }
+}
+
+window.addEventListener('online', () => {
+  if (accountOwner) sendWaitingReports();
+  else if (reportsEnabled) loadVersion();  // which finds out who this is, then sends
+});
 
 function reportDone(message) {
   $('report-text').value = '';
@@ -2634,7 +2730,25 @@ on('btn-report-send', 'click', () => {
       $('report-text').focus();
       throw new Error('Say what happened first.');
     }
-    const res = await postReport({ ...reportDraft, text }, reportFiles);
+    const report = { ...reportDraft, text };
+    let res = null;
+    try {
+      res = await postReport(reportOwner, report, reportFiles);
+    } catch {
+      // No connection.
+    }
+    if (!res || res.status >= 500) {
+      try {
+        if (!reportOwner) throw new Error();
+        await keepReport(reportOwner, report, reportFiles);
+      } catch {
+        throw new Error(res ? 'Something went wrong. Try again.' : 'No connection. Try again.');
+      }
+      reportDone(res
+        ? 'It could not be sent now. The app will try again later.'
+        : 'No connection. Your report will be sent when you are back online.');
+      return;
+    }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
@@ -2658,6 +2772,8 @@ async function loadAccount() {
       accountEmail = data.email;
       accountOwner = data.owner;
       eventsBelongTo(accountOwner);
+      if (reportsEnabled) rememberOwner(accountOwner);
+      sendWaitingReports();
     }
     $('account-owner').textContent = data.email ?? data.owner;
     // Signing out, downloading and deleting exist in accounts mode only.
@@ -2682,6 +2798,7 @@ on('btn-sign-out', 'click', async () => {
   try {
     await authPost('sign-out', {});
     clearEvents();
+    rememberOwner(null);
     location.reload();
   } catch {
     showError('❌ Could not sign out. Try again.');
@@ -2729,6 +2846,8 @@ on('btn-delete-confirm', 'click', () => {
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
     if (!sending) {
       clearEvents();
+      rememberOwner(null);
+      await forgetReports(accountOwner);
       location.reload();
       return;
     }
@@ -3318,6 +3437,8 @@ async function loadVersion() {
     }
   } catch {
     // Offline: keep showing the honest local number rather than guessing.
+    // Somebody remembered here means that this server takes reports.
+    if (lastOwner()) setReporting(true);
   }
 }
 
