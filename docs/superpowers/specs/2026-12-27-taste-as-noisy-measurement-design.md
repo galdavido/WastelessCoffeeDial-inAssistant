@@ -2,7 +2,7 @@
 
 Short design. Direction and approach (C) chosen in conversation on
 2026-12-27. Revised the same day for engine 1.3.0 (PR #17), which added
-best-shot memory and grind experiments; this version awaits approval.
+best-shot memory and grind experiments; this version was approved.
 
 ## Why
 
