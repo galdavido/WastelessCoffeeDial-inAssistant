@@ -480,12 +480,7 @@ body.modal-open .tab-panel { overflow: hidden; }
 .unit-label { font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .btn-block { width: 100%; }
 
-/* Active-setup gear read-out */
-.gear-summary {
-  display: flex; flex-direction: column; gap: 12px;
-  padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, .02);
-}
+/* Who is signed in, on the Settings tab */
 .gear-row { display: flex; align-items: center; gap: 12px; }
 .gear-icon { width: 20px; height: 20px; color: var(--accent); flex-shrink: 0; }
 .gear-row > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -497,7 +492,7 @@ body.modal-open .tab-panel { overflow: hidden; }
 /* Explanatory line under the signed-in identity on the Settings tab. */
 .field-hint { margin: 10px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.45; }
 
-/* Equipment list on the Settings tab */
+/* The entries the user added, on the Settings tab */
 .gear-list { display: flex; flex-direction: column; gap: 8px; }
 .gear-list-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -506,14 +501,6 @@ body.modal-open .tab-panel { overflow: hidden; }
   background: rgba(255, 255, 255, .02);
 }
 .gear-list-name { font-size: 14px; font-weight: 600; color: var(--text-1); min-width: 0; word-break: break-word; }
-.gear-list-badge {
-  flex-shrink: 0;
-  font-size: 11px; font-weight: 600; letter-spacing: .3px; text-transform: capitalize;
-  color: var(--text-2);
-  border: 1px solid var(--border); border-radius: 999px;
-  padding: 2px 8px;
-}
-.gear-list-empty { font-size: 13px; color: var(--text-2); }
 
 /* ── Inputs ──────────────────────────────────────────────────────────────── */
 .input {
@@ -542,6 +529,7 @@ select.input { background-image: none; }
   -webkit-tap-highlight-color: transparent;
   padding: 12px 22px;
 }
+.btn:disabled { opacity: .45; cursor: default; }
 /* Pressed rather than shrunk: the label sinks a hair into the surface. */
 .btn:active { transform: translateY(1px); }
 
@@ -648,13 +636,13 @@ select.input { background-image: none; }
   backdrop-filter: none;
 }
 
-#setup-manager-dialog,
-#equipment-manager-dialog {
+#gear-dialog,
+#equipment-dialog {
   align-items: center;
   padding: 16px;
 }
-#setup-manager-dialog .dialog-card,
-#equipment-manager-dialog .dialog-card {
+#gear-dialog .dialog-card,
+#equipment-dialog .dialog-card {
   border-radius: var(--radius);
   width: min(560px, 100%);
 }
@@ -672,8 +660,8 @@ select.input { background-image: none; }
   transition: transform .26s cubic-bezier(.32, .72, 0, 1);
 }
 .dialog-overlay.hidden .dialog-card { transform: translateY(24px); }
-#setup-manager-dialog.hidden .dialog-card,
-#equipment-manager-dialog.hidden .dialog-card { transform: scale(.96); }
+#gear-dialog.hidden .dialog-card,
+#equipment-dialog.hidden .dialog-card { transform: scale(.96); }
 
 /* Pinned header, scrollable body, pinned footer — the body is the only part
    that scrolls, so the title and the Save/Cancel buttons are always reachable. */
@@ -720,58 +708,6 @@ select.input { background-image: none; }
 .field .input { width: 100%; flex: none; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-grid textarea.input { min-height: 76px; resize: vertical; }
-.setup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.setup-list:empty { display: none; }
-.setup-item {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.02);
-  padding: 10px 12px;
-}
-.setup-item-main {
-  min-width: 0;
-}
-.setup-item-name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-1);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.setup-item-meta {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-2);
-  line-height: 1.35;
-  word-break: break-word;
-}
-.setup-item-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.setup-active-pill {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent);
-  border: 1px solid rgba(198, 123, 69, 0.35);
-  border-radius: 999px;
-  padding: 2px 7px;
-  background: rgba(198, 123, 69, 0.14);
-}
-
-.setup-item .setup-active-pill + .setup-active-pill {
-  margin-left: 2px;
-  opacity: 0.9;
-}
 
 /* ── Photo viewer (lightbox) ─────────────────────────────────────────────── */
 /* Reuses .dialog-overlay so it inherits the fade, the Escape handler, the
@@ -867,14 +803,6 @@ select.input { background-image: none; }
 
   .setting-inline {
     width: 100%;
-  }
-
-  .setup-item {
-    flex-direction: column;
-  }
-
-  .setup-item-actions {
-    justify-content: flex-end;
   }
 
   .input-number {
@@ -1033,50 +961,27 @@ select.input { background-image: none; }
   color: var(--accent);
 }
 
-/* ── Setup chip ─────────────────────────────────────────────────────────── */
+/* ── Gear chip ──────────────────────────────────────────────────────────── */
 /* In the header on every screen: a grind number is only meaningful for one
-   setup, so which setup is always in view. */
-.setup-chip {
+   grinder and machine, so which they are is always in view. */
+.gear-chip {
   margin-left: auto;
   min-height: 30px;
   display: inline-flex; align-items: center; gap: 6px;
   cursor: pointer;
   max-width: 55vw;
 }
-#setup-chip-name {
+#gear-chip-name {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.setup-chip-caret { width: 12px; height: 12px; opacity: .6; flex-shrink: 0; }
+.gear-chip-caret { width: 12px; height: 12px; opacity: .6; flex-shrink: 0; }
 /* The version chip already claimed margin-left:auto; with two chips the
-   setup chip takes the space and version sits at the very end. */
-.setup-chip + .version-chip { margin-left: 6px; }
+   gear chip takes the space and version sits at the very end. */
+.gear-chip + .version-chip { margin-left: 6px; }
 
 @media (max-width: 420px) {
   .header-title { display: none; }
-  .setup-chip { max-width: 62vw; }
-}
-
-/* ── Setup switch sheet ─────────────────────────────────────────────────── */
-.setup-item {
-  width: 100%;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  background: rgba(255,255,255,.04);
-  border: 1px solid rgba(255,255,255,.10);
-  border-radius: 12px;
-  padding: 12px 14px;
-  margin-bottom: 8px;
-  cursor: pointer;
-  text-align: left;
-  min-height: 56px;
-}
-.setup-item.is-active { border-color: var(--accent); background: rgba(198, 123, 69,.12); }
-.setup-item-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.setup-item-name { font-size: 15px; font-weight: 600; color: var(--text-1); }
-.setup-item-detail { font-size: 12px; color: var(--text-2); }
-.setup-active-pill {
-  font-size: 11px; font-weight: 600; color: var(--accent);
-  border: 1px solid var(--accent); border-radius: 20px; padding: 2px 8px;
-  flex-shrink: 0;
+  .gear-chip { max-width: 62vw; }
 }
 
 /* ── Home ───────────────────────────────────────────────────────────────── */
@@ -1089,7 +994,7 @@ select.input { background-image: none; }
 .log-card.is-tappable { cursor: pointer; }
 .log-card.is-tappable:active { transform: scale(.995); }
 
-/* Which setup a recipe was computed for. */
+/* Which gear a recipe was computed for. */
 .recipe-for {
   margin: 8px 0 0; font-size: 12px; color: var(--text-2); opacity: .85;
 }

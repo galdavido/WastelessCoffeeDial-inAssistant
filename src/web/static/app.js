@@ -31,19 +31,22 @@ let currentRecommendationId = null;
 let aiEnabled = false;
 let aiSuggestion = null;
 let aiRequest = 0;
-/* The active setup, mirrored into the header chip. */
-let activeSetupId = null;
-let activeSetupName = '';
+/* The grinder and machine recipes are for, as the server returns them; null
+   until the user has chosen. gearDraft holds the ids picked in the meantime:
+   the server takes the two together. */
+let currentGear = { grinder: null, machine: null };
+let gearDraft = { grinder: null, machine: null };
 /* Navigation */
 let currentTab = 'tab-home';
 let editingBeanId = null;
-let setupEditingId = null;
 let equipmentEditingId = null;
-let cachedSetups = [];
+let equipmentFormType = 'grinder';
 let cachedEquipmentLibrary = { grinders: [], machines: [] };
 
 /* ── Helpers ────────────────────────────────────────────────────────────── */
 function $(id) { return document.getElementById(id); }
+
+const GEAR_SLOTS = ['grinder', 'machine'];
 
 /* Bind a listener only if the element exists. During a deploy a fresh app.js
    can briefly run against a cached older index.html (or the reverse); without
@@ -280,6 +283,8 @@ async function apiFetch(path, options) {
     : options;
   const res = await fetch(path, sent);
   if (res.ok) usedAccount = true;
+  // Nothing was chosen to brew with. (A 409 can also mean another account.)
+  if (res.status === 409 && !/^\/api\/(gear|equipment)/.test(path)) loadGear();
   if (res.status !== 401 || (await getAuthMode()) !== 'accounts') return res;
   // Someone may have signed in while this answer was on its way.
   if (signInsBefore === signInsSoFar) await signIn();
@@ -410,7 +415,7 @@ on('btn-signin-change', 'click', () => {
 /* ── Tab navigation ─────────────────────────────────────────────────────── */
 const TAB_LOADERS = {
   'tab-home': () => loadRecents(),
-  'tab-settings': () => { loadSetups(); loadSettings(); loadEquipmentLibrary(); loadAccount(); },
+  'tab-settings': () => { loadGear(); loadSettings(); loadAccount(); },
   'tab-recipe': () => {},
 };
 
@@ -465,7 +470,7 @@ function renderCoffeeCard(profile) {
   });
 }
 
-/* The single path every recompute goes through: dose change, setup switch,
+/* The single path every recompute goes through: dose change, other gear,
    and refreshing after a shot. Sends bean_id when the coffee is in the
    library so the engine works from the real row. Only opening a coffee asks
    for Gemini's prose (explain); a recompute gets the template, because the
@@ -734,24 +739,23 @@ on('btn-refresh-logs', 'click', () => loadRecents());
 on('btn-add-log', 'click', () => openRecordEditor());
 on('btn-save-record', 'click', () => saveRecordFromForm());
 on('btn-cancel-record', 'click', () => closeRecordEditor());
-on('setup-select', 'change', (event) => selectSetup(event.target.value));
-on('setup-chip', 'click', () => openSetupSwitch());
-on('btn-close-setup-switch', 'click', () => closeDialog('setup-switch-dialog'));
+GEAR_SLOTS.forEach((slot) => {
+  ['gear', 'settings'].forEach((place) => {
+    on(`${place}-${slot}`, 'change', (event) => pickGear(slot, Number(event.target.value)));
+  });
+});
+on('btn-add-grinder', 'click', () => openEquipmentForm('grinder'));
+on('btn-add-machine', 'click', () => openEquipmentForm('espresso_machine'));
+on('btn-gear-add-grinder', 'click', () => openEquipmentForm('grinder'));
+on('btn-gear-add-machine', 'click', () => openEquipmentForm('espresso_machine'));
+on('gear-chip', 'click', () => openGearDialog());
+on('btn-gear-done', 'click', () => finishGearDialog());
 on('btn-fit-view', 'click', () => openFitView());
 on('btn-close-fit', 'click', () => closeDialog('fit-dialog'));
 fitBindProbe();
-on('btn-switch-manage', 'click', () => {
-  closeDialog('setup-switch-dialog');
-  showTab('tab-settings');
-  openSetupManager();
-});
-on('btn-manage-setups', 'click', () => openSetupManager());
-on('btn-save-setup', 'click', () => saveSetupFromForm());
-on('btn-cancel-setup', 'click', () => closeSetupManager());
-on('btn-manage-equipment', 'click', () => openEquipmentManager());
 on('btn-save-equipment', 'click', () => saveEquipmentFromForm());
-on('btn-close-equipment', 'click', () => closeEquipmentManager());
-on('btn-cancel-equipment-edit', 'click', () => clearEquipmentForm());
+on('btn-delete-equipment', 'click', () => deleteEquipment());
+on('btn-close-equipment', 'click', () => closeDialog('equipment-dialog'));
 
 /* Human "3 days ago" for the card foot — precise dates are noise here; what
    matters is whether this is the bag you're working through. */
@@ -1330,12 +1334,10 @@ function renderRecipe(data) {
   const fitBtn = $('btn-fit-view');
   if (fitBtn) fitBtn.hidden = !r;
 
-  // Attribute the numbers to a setup: the same grind means something
+  // Attribute the numbers to the gear: the same grind means something
   // different on a different grinder.
-  const setupLine = $('recipe-setup-line');
-  if (setupLine) {
-    setupLine.textContent = activeSetupName ? `for ${activeSetupName}` : '';
-  }
+  const gearLine = $('recipe-gear-line');
+  if (gearLine) gearLine.textContent = gearChosen() ? `for ${gearLabel()}` : '';
 }
 
 /* ── Behind the curtain: the fit ────────────────────────────────────────── */
@@ -1358,7 +1360,7 @@ const FIT_HUES = ['var(--cat-1)', 'var(--cat-2)', 'var(--cat-3)'];
    the engine, not this particular fit. */
 const FIT_TIERS = [
   ['A', '3+ shots on this coffee, at 2+ settings', 'full fit, own offset'],
-  ['B', 'shots on the setup, none on this bag', 'law solved, offset borrowed'],
+  ['B', 'shots on this gear, none on this bag', 'law solved, offset borrowed'],
   ['C', 'one measured shot', 'anchors on it, physical slope'],
   ['D', 'no shots, grinder specs known', 'derives a starting point'],
   ['E', 'no shots, no specs', 'refuses to name a number'],
@@ -2045,8 +2047,7 @@ const dials = {};
 const roundDial = (v) => Math.round(v * 1000) / 1000;
 
 function dialSpecs() {
-  const setup = cachedSetups.find((s) => Number(s.id) === activeSetupId);
-  const { grinder, machine } = setup || {};
+  const { grinder, machine } = currentGear;
   const r = currentRecipe;
   const step = grinder?.grind_step_clicks || 1;
   const higherIsFiner = grinder?.finer_direction === 'higher_is_finer';
@@ -2533,312 +2534,130 @@ on('btn-delete-confirm', 'click', () => {
 
 async function loadSettings() {
   try {
-    const [eqRes, setRes] = await Promise.all([
-      apiFetch('/api/equipment'),
-      apiFetch('/api/settings'),
-    ]);
-    const eq  = await eqRes.json();
-    const set = await setRes.json();
-
-    const gearName = item =>
-      item ? `${item.brand ?? ''} ${item.model ?? ''}`.trim() || 'Not set' : 'Not set';
-    $('active-grinder-name').textContent = gearName(eq.grinder);
-    $('active-machine-name').textContent = gearName(eq.machine);
-
+    const res = await apiFetch('/api/settings');
+    const set = await res.json();
     $('dose-input').value = set.dose_g ?? '';
   } catch {
     showToast('⚠️ Could not load settings');
   }
 }
 
-async function loadSetups() {
-  const select = $('setup-select');
-  if (!select) return;
+/* ── Gear ───────────────────────────────────────────────────────────────── */
+const slotFor = (type) => (type === 'grinder' ? 'grinder' : 'machine');
+const gearName = (item) => `${item.brand} ${item.model}`;
+const gearChosen = () => Boolean(currentGear.grinder && currentGear.machine);
+/* Models alone: two full names do not fit in the header. */
+const gearLabel = () => `${currentGear.grinder.model} · ${currentGear.machine.model}`;
 
+async function loadGear() {
   try {
-    const res = await apiFetch('/api/setups');
-    const data = await res.json();
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load setups'));
+    const [gearRes, libraryRes] = await Promise.all([
+      apiFetch('/api/gear'),
+      apiFetch('/api/equipment/library'),
+    ]);
+    const [gear, library] = await Promise.all([gearRes.json(), libraryRes.json()]);
+    if (!gearRes.ok) throw new Error(getApiErrorMessage(gear, 'Could not load your gear'));
+    if (!libraryRes.ok) throw new Error(getApiErrorMessage(library, 'Could not load your gear'));
 
-    const activeId = Number(data.active_setup_id);
-    cachedSetups = Array.isArray(data.setups) ? data.setups : [];
+    currentGear = gear;
+    cachedEquipmentLibrary = library;
+    renderGear();
+    if (!gearChosen()) openGearDialog();
+  } catch (err) {
+    showToast('⚠️ ' + (err.message || 'Could not load your gear'));
+  }
+}
 
-    const active = cachedSetups.find((s) => Number(s.id) === activeId);
-    activeSetupId = activeId || null;
-    activeSetupName = active?.name || '';
-    renderSetupChip();
+function renderGear() {
+  $('gear-chip-name').textContent = gearChosen() ? gearLabel() : 'Your gear';
 
-    select.innerHTML = '';
-    cachedSetups.forEach(setup => {
-      const option = document.createElement('option');
-      option.value = String(setup.id);
-      option.textContent = setup.name;
-      option.selected = Number(setup.id) === activeId;
-      select.appendChild(option);
+  GEAR_SLOTS.forEach((slot) => {
+    const items = cachedEquipmentLibrary[`${slot}s`];
+    // A pick that has been deleted since is no pick.
+    if (!items.some((item) => item.id === gearDraft[slot])) gearDraft[slot] = null;
+    const picked = currentGear[slot]?.id ?? gearDraft[slot];
+    ['gear', 'settings'].forEach((place) => {
+      const options = items.map((item) => new Option(gearName(item), String(item.id)));
+      if (!picked) options.unshift(new Option('Choose…', ''));
+      $(`${place}-${slot}`).replaceChildren(...options);
+      $(`${place}-${slot}`).value = String(picked ?? '');
     });
+  });
 
-    renderSetupManagerList(activeId);
-  } catch (err) {
-    showToast('⚠️ ' + (err.message || 'Could not load setups'));
-  }
-}
+  const first = !gearChosen();
+  $('gear-dialog-title').textContent = first ? 'What do you brew with?' : 'Brewing with';
+  $('gear-dialog-sub').textContent = first
+    ? 'Every recipe is worked out for your own grinder and machine.'
+    : 'A change recalculates the recipe on screen.';
+  $('btn-gear-done').textContent = first ? 'Continue' : 'Done';
+  $('btn-gear-done').disabled = first && !(gearDraft.grinder && gearDraft.machine);
 
-const EQUIPMENT_TYPE_LABELS = {
-  grinder: 'grinder',
-  espresso_machine: 'espresso machine',
-};
-function labelForType(type) {
-  return EQUIPMENT_TYPE_LABELS[type] || type || 'equipment';
-}
-
-async function loadEquipmentLibrary() {
-  try {
-    const res = await apiFetch('/api/equipment/library');
-    const data = await res.json();
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load equipment'));
-
-    cachedEquipmentLibrary = {
-      grinders: Array.isArray(data.grinders) ? data.grinders : [],
-      machines: Array.isArray(data.machines) ? data.machines : [],
-    };
-
-    renderEquipmentSelects();
-    renderEquipmentList();
-    renderEquipmentSummary();
-  } catch (err) {
-    showToast('⚠️ ' + (err.message || 'Could not load equipment'));
-  }
-}
-
-function renderEquipmentSummary() {
-  const list = $('equipment-summary-list');
-  if (!list) return;
-
-  const items = [
-    ...cachedEquipmentLibrary.grinders,
-    ...cachedEquipmentLibrary.machines,
-  ];
-  if (!items.length) {
-    list.innerHTML = '<div class="gear-list-empty">No equipment saved yet — add some from “Manage equipment”.</div>';
-    return;
-  }
-
-  list.innerHTML = '';
-  items.forEach(item => {
+  const own = [...cachedEquipmentLibrary.grinders, ...cachedEquipmentLibrary.machines]
+    .filter((item) => item.editable);
+  $('own-gear').hidden = !own.length;
+  $('own-gear-list').replaceChildren(...own.map((item) => {
     const row = document.createElement('div');
     row.className = 'gear-list-item';
     row.innerHTML = `
-      <span class="gear-list-name">${escapeHtml(item.brand)} ${escapeHtml(item.model)}</span>
-      <span class="gear-list-badge">${escapeHtml(labelForType(item.type))}</span>
+      <span class="gear-list-name">${escapeHtml(gearName(item))}</span>
+      <button class="btn btn-sm btn-ghost">Edit</button>
     `;
-    list.appendChild(row);
-  });
+    row.querySelector('button').addEventListener('click', () => openEquipmentForm(item.type, item));
+    return row;
+  }));
 }
 
-function renderEquipmentSelects() {
-  const grinderSelect = $('setup-form-grinder-id');
-  const machineSelect = $('setup-form-machine-id');
-  if (!grinderSelect || !machineSelect) return;
-
-  grinderSelect.innerHTML = '';
-  machineSelect.innerHTML = '';
-
-  if (!cachedEquipmentLibrary.grinders.length) {
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = 'No grinders saved yet';
-    grinderSelect.appendChild(option);
-  } else {
-    cachedEquipmentLibrary.grinders.forEach(item => {
-      const option = document.createElement('option');
-      option.value = String(item.id);
-      option.textContent = `${item.brand} ${item.model}`;
-      grinderSelect.appendChild(option);
-    });
-  }
-
-  if (!cachedEquipmentLibrary.machines.length) {
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = 'No espresso machines saved yet';
-    machineSelect.appendChild(option);
-  } else {
-    cachedEquipmentLibrary.machines.forEach(item => {
-      const option = document.createElement('option');
-      option.value = String(item.id);
-      option.textContent = `${item.brand} ${item.model} · ${labelForType(item.type)}`;
-      machineSelect.appendChild(option);
-    });
-  }
+function openGearDialog() {
+  renderGear();
+  openDialog('gear-dialog');
 }
 
-function renderEquipmentList() {
-  const list = $('equipment-list');
-  if (!list) return;
-
-  const activeSetupId = Number($('setup-select')?.value || 0);
-  const activeSetup = cachedSetups.find(s => Number(s.id) === activeSetupId) || null;
-
-  const items = [
-    ...cachedEquipmentLibrary.grinders,
-    ...cachedEquipmentLibrary.machines,
-  ];
-  if (!items.length) {
-    list.innerHTML = '<div class="logs-empty logs-empty-compact">No equipment saved yet.</div>';
+/* The first time, both are saved together; after that each pick is a switch. */
+async function pickGear(slot, id) {
+  if (!id) return;
+  if (!gearChosen()) {
+    gearDraft[slot] = id;
+    renderGear();
     return;
   }
-
-  list.innerHTML = '';
-  items.forEach(item => {
-    const row = document.createElement('div');
-    row.className = 'setup-item';
-    const usageCount = cachedSetups.filter(
-      s => Number(s.grinder?.id) === Number(item.id) || Number(s.machine?.id) === Number(item.id)
-    ).length;
-    const isActive = activeSetup
-      ? Number(activeSetup.grinder?.id) === Number(item.id) || Number(activeSetup.machine?.id) === Number(item.id)
-      : false;
-    row.innerHTML = `
-      <div class="setup-item-main">
-        <div class="setup-item-name">
-          ${escapeHtml(item.brand)} ${escapeHtml(item.model)}
-          ${isActive ? '<span class="setup-active-pill">In active setup</span>' : ''}
-          ${usageCount > 0 ? `<span class="setup-active-pill">Used by ${usageCount} setup${usageCount === 1 ? '' : 's'}</span>` : ''}
-        </div>
-        <div class="setup-item-meta">${escapeHtml(labelForType(item.type))}</div>
-      </div>
-      <div class="setup-item-actions">
-        ${item.editable
-          ? `<button class="btn btn-sm btn-ghost js-equipment-edit">Edit</button>
-             <button class="btn btn-sm btn-ghost js-equipment-delete">Delete</button>`
-          : `<span class="setup-item-meta" title="Only whoever added this can change it. Add your own entry to use different details.">${item.shared ? 'Shared' : 'Added by someone else'}</span>`}
-      </div>
-    `;
-    row.querySelector('.js-equipment-edit')?.addEventListener('click', () => populateEquipmentForm(item));
-    row.querySelector('.js-equipment-delete')?.addEventListener('click', () => deleteEquipment(item));
-    list.appendChild(row);
-  });
+  const next = { grinder: currentGear.grinder.id, machine: currentGear.machine.id, [slot]: id };
+  await saveGear(next.grinder, next.machine);
 }
 
-function renderSetupManagerList(activeId = null) {
-  const list = $('setup-manager-list');
-  if (!list) return;
-
-  if (!cachedSetups.length) {
-    list.innerHTML = '<div class="logs-empty logs-empty-compact">No setups yet.</div>';
-    return;
+async function finishGearDialog() {
+  if (gearChosen() || await saveGear(gearDraft.grinder, gearDraft.machine)) {
+    closeDialog('gear-dialog');
   }
-
-  list.innerHTML = '';
-  cachedSetups.forEach(setup => {
-    const item = document.createElement('div');
-    item.className = 'setup-item';
-    const isActive = activeId !== null ? Number(setup.id) === Number(activeId) : false;
-    item.innerHTML = `
-      <div class="setup-item-main">
-        <div class="setup-item-name">${escapeHtml(setup.name)} ${isActive ? '<span class="setup-active-pill">Active</span>' : ''}</div>
-        <div class="setup-item-meta">${escapeHtml(setup.grinder.brand)} ${escapeHtml(setup.grinder.model)} &nbsp;·&nbsp; ${escapeHtml(setup.machine.brand)} ${escapeHtml(setup.machine.model)}</div>
-      </div>
-      <div class="setup-item-actions">
-        <button class="btn btn-sm btn-ghost js-setup-edit">Edit</button>
-        <button class="btn btn-sm btn-ghost js-setup-delete">Delete</button>
-      </div>
-    `;
-    item.querySelector('.js-setup-edit')?.addEventListener('click', () => populateSetupForm(setup));
-    item.querySelector('.js-setup-delete')?.addEventListener('click', () => deleteSetup(setup));
-    list.appendChild(item);
-  });
 }
 
-function renderSetupChip() {
-  const name = $('setup-chip-name');
-  if (name) name.textContent = activeSetupName || 'No setup';
-}
-
-function openSetupSwitch() {
-  const list = $('setup-switch-list');
-  if (!list) return;
-  list.innerHTML = '';
-
-  if (!cachedSetups.length) {
-    list.innerHTML = '<div class="logs-empty">No setups yet. Add one in Settings.</div>';
-  }
-
-  cachedSetups.forEach((setup) => {
-    const isActive = Number(setup.id) === activeSetupId;
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'setup-item' + (isActive ? ' is-active' : '');
-    row.innerHTML = `
-      <div class="setup-item-main">
-        <span class="setup-item-name">${escapeHtml(setup.name)}</span>
-        <span class="setup-item-detail">${escapeHtml(setup.grinder?.model || '')}</span>
-      </div>
-      ${isActive ? '<span class="setup-active-pill">Active</span>' : ''}
-    `;
-    row.addEventListener('click', () => selectSetup(setup.id));
-    list.appendChild(row);
-  });
-
-  openDialog('setup-switch-dialog');
-}
-
-async function selectSetup(setupId) {
-  const parsed = Number(setupId);
-  if (!parsed) return;
-  if (parsed === activeSetupId) { closeDialog('setup-switch-dialog'); return; }
-
+async function saveGear(grinderId, machineId) {
   try {
-    const res = await apiFetch('/api/setups/active', {
+    const res = await apiFetch('/api/gear', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setup_id: parsed }),
+      body: JSON.stringify({ grinder_id: grinderId, machine_id: machineId }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not switch setup'));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not save your gear'));
 
-    closeDialog('setup-switch-dialog');
-    await loadSetups();
-    loadSettings();
+    currentGear = data;
+    renderGear();
 
-    // The recipe on screen belongs to the setup it was computed for. Leaving
-    // it there after a switch would show one grinder's numbers under another.
+    // The recipe on screen belongs to the gear it was computed for. Leaving it
+    // there after a switch would show one grinder's numbers under another.
     if (currentBeanId || currentCoffeeData) {
       await refreshRecommendation({ dose: currentScanDose() });
       loadHistory(currentBeanId);
     } else {
       clearRecommendation();
     }
-    showToast(`Now on ${activeSetupName || 'the new setup'}`);
+    showToast(`Now on ${gearLabel()}`);
+    return true;
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not switch setup'));
+    renderGear();  // the lists go back to what is really chosen
+    showToast('❌ ' + (err.message || 'Could not save your gear'));
+    return false;
   }
-}
-
-function openSetupManager() {
-  setupEditingId = null;
-  clearSetupForm();
-  $('setup-manager-title').textContent = 'Manage setups';
-  openDialog('setup-manager-dialog');
-  const currentActive = Number($('setup-select').value || 0);
-  renderSetupManagerList(currentActive || null);
-  loadEquipmentLibrary();
-}
-
-function closeSetupManager() {
-  closeDialog('setup-manager-dialog');
-  setupEditingId = null;
-}
-
-function openEquipmentManager() {
-  openDialog('equipment-manager-dialog');
-  clearEquipmentForm();
-  renderEquipmentList();
-  loadEquipmentLibrary();
-}
-
-function closeEquipmentManager() {
-  closeDialog('equipment-manager-dialog');
 }
 
 /* Capability fields, mapped to their inputs. Blank means "unknown", which the
@@ -2856,95 +2675,36 @@ const CAP_FIELDS = {
   spec_source: 'equipment-form-spec-source',
 };
 
-function showCapsFor(type) {
-  // A grinder has no basket; a machine has no burrs.
-  $('equipment-grinder-caps').style.display = type === 'grinder' ? '' : 'none';
-  $('equipment-machine-caps').style.display = type === 'grinder' ? 'none' : '';
-}
+const EQUIPMENT_FORMS = {
+  grinder: { title: 'Add a grinder', brand: 'e.g. Kingrinder', model: 'e.g. K6' },
+  espresso_machine: { title: 'Add a machine', brand: 'e.g. DeLonghi', model: 'e.g. Dedica EC685' },
+};
 
-function clearEquipmentForm() {
-  equipmentEditingId = null;
-  $('equipment-form-title').textContent = 'Add equipment';
-  $('equipment-form-type').value = 'grinder';
-  $('equipment-form-brand').value = '';
-  $('equipment-form-model').value = '';
-  Object.values(CAP_FIELDS).forEach((id) => { $(id).value = ''; });
-  $('equipment-form-finer-direction').value = 'lower_is_finer';
-  $('equipment-form-temp-controllable').checked = false;
-  showCapsFor('grinder');
-  $('btn-cancel-equipment-edit').hidden = true;
-}
-
-function populateEquipmentForm(item) {
-  equipmentEditingId = Number(item.id);
-  $('equipment-form-title').textContent = `Edit ${item.brand} ${item.model}`;
-  $('equipment-form-type').value = item.type || 'grinder';
-  $('equipment-form-brand').value = item.brand || '';
-  $('equipment-form-model').value = item.model || '';
+/* One entry: a new one of this type, or one of the user's own to change. */
+function openEquipmentForm(type, item = null) {
+  const form = EQUIPMENT_FORMS[type];
+  equipmentFormType = type;
+  equipmentEditingId = item?.id ?? null;
+  $('equipment-form-title').textContent = item ? gearName(item) : form.title;
+  $('equipment-form-brand').placeholder = form.brand;
+  $('equipment-form-model').placeholder = form.model;
+  $('equipment-form-brand').value = item?.brand ?? '';
+  $('equipment-form-model').value = item?.model ?? '';
   Object.entries(CAP_FIELDS).forEach(([key, id]) => {
-    $(id).value = item[key] ?? '';
+    $(id).value = item?.[key] ?? '';
   });
-  $('equipment-form-finer-direction').value = item.finer_direction || 'lower_is_finer';
-  $('equipment-form-temp-controllable').checked = Boolean(item.temp_controllable);
-  showCapsFor(item.type || 'grinder');
-  $('btn-cancel-equipment-edit').hidden = false;
-  $('equipment-form-title').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-}
-
-on('equipment-form-type', 'change', (e) => showCapsFor(e.target.value));
-
-function clearSetupForm() {
-  $('setup-form-name').value = '';
-  const grinderSelect = $('setup-form-grinder-id');
-  const machineSelect = $('setup-form-machine-id');
-  if (grinderSelect) grinderSelect.value = grinderSelect.options[0]?.value || '';
-  if (machineSelect) machineSelect.value = machineSelect.options[0]?.value || '';
-}
-
-function populateSetupForm(setup) {
-  setupEditingId = Number(setup.id);
-  $('setup-manager-title').textContent = `Editing setup: ${setup.name}`;
-  $('setup-form-name').value = setup.name || '';
-  $('setup-form-grinder-id').value = String(setup.grinder?.id || '');
-  $('setup-form-machine-id').value = String(setup.machine?.id || '');
-}
-
-async function saveSetupFromForm() {
-  const payload = {
-    name: $('setup-form-name').value.trim(),
-    grinder_id: Number($('setup-form-grinder-id').value),
-    machine_id: Number($('setup-form-machine-id').value),
-  };
-
-  if (!payload.name || !payload.grinder_id || !payload.machine_id) {
-    showToast('Pick a name, grinder, and machine');
-    return;
-  }
-
-  try {
-    const url = setupEditingId ? `/api/setups/${setupEditingId}` : '/api/setups';
-    const method = setupEditingId ? 'PUT' : 'POST';
-    const res = await apiFetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not save setup'));
-
-    setupEditingId = null;
-    clearSetupForm();
-    $('setup-manager-title').textContent = 'Manage setups';
-    await Promise.all([loadSetups(), loadSettings()]);
-    showToast('Setup saved');
-  } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save setup'));
-  }
+  $('equipment-form-finer-direction').value = item?.finer_direction || 'lower_is_finer';
+  $('equipment-form-temp-controllable').checked = Boolean(item?.temp_controllable);
+  // A grinder has no basket; a machine has no burrs.
+  $('equipment-grinder-caps').hidden = type !== 'grinder';
+  $('equipment-machine-caps').hidden = type === 'grinder';
+  $('btn-delete-equipment').hidden = !item;
+  openDialog('equipment-dialog');
 }
 
 async function saveEquipmentFromForm() {
   const payload = {
-    type: $('equipment-form-type').value,
+    type: equipmentFormType,
     brand: $('equipment-form-brand').value.trim(),
     model: $('equipment-form-model').value.trim(),
     temp_controllable: $('equipment-form-temp-controllable').checked,
@@ -2961,12 +2721,11 @@ async function saveEquipmentFromForm() {
   });
 
   if (!payload.brand || !payload.model) {
-    showToast('Enter brand and model');
+    showToast('Enter the maker and the model');
     return;
   }
 
   try {
-    const isEdit = Boolean(equipmentEditingId);
     const url = equipmentEditingId
       ? `/api/equipment/library/${equipmentEditingId}`
       : '/api/equipment/library';
@@ -2979,48 +2738,33 @@ async function saveEquipmentFromForm() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not save equipment'));
 
-    clearEquipmentForm();
-    await Promise.all([loadEquipmentLibrary(), loadSetups(), loadSettings()]);
-    showToast(isEdit ? 'Equipment updated' : 'Equipment saved');
+    const added = !equipmentEditingId;
+    closeDialog('equipment-dialog');
+    await loadGear();
+    // Whoever adds a grinder means to brew with it.
+    if (added) await pickGear(slotFor(data.equipment.type), data.equipment.id);
+    else showToast('Saved');
   } catch (err) {
     showToast('❌ ' + (err.message || 'Could not save equipment'));
   }
 }
 
-async function deleteEquipment(item) {
-  if (!item?.id) return;
-  if (!window.confirm(`Delete equipment "${item.brand} ${item.model}"?`)) return;
+async function deleteEquipment() {
+  const name = $('equipment-form-title').textContent;
+  if (!equipmentEditingId || !window.confirm(`Delete ${name}?`)) return;
 
   try {
-    const res = await apiFetch(`/api/equipment/library/${item.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/equipment/library/${equipmentEditingId}`, { method: 'DELETE' });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete equipment'));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete it'));
 
-    clearEquipmentForm();
-    await Promise.all([loadEquipmentLibrary(), loadSetups(), loadSettings()]);
-    showToast('Equipment deleted');
+    closeDialog('equipment-dialog');
+    await loadGear();
+    showToast('Deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete equipment'));
+    showToast('❌ ' + (err.message || 'Could not delete it'));
   }
 }
-
-async function deleteSetup(setup) {
-  if (!setup || !setup.id) return;
-  if (!window.confirm(`Delete setup "${setup.name}"?`)) return;
-
-  try {
-    const res = await apiFetch(`/api/setups/${setup.id}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete setup'));
-
-    await Promise.all([loadSetups(), loadSettings()]);
-    showToast('Setup deleted');
-  } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete setup'));
-  }
-}
-
-on('btn-open-equipment-manager', 'click', () => openEquipmentManager());
 
 on('btn-save-dose', 'click', async () => {
   const val = parseDecimal($('dose-input').value);
@@ -3059,8 +2803,8 @@ const DIALOG_DISMISS = {
   'photo-viewer': () => closePhotoViewer(),
   'grind-dialog': () => closeDialog('grind-dialog'),
   'log-editor-dialog': () => closeRecordEditor(),
-  'setup-manager-dialog': () => closeSetupManager(),
-  'equipment-manager-dialog': () => closeEquipmentManager(),
+  // Until both are chosen there is nothing behind it to go back to.
+  'gear-dialog': () => { if (gearChosen()) closeDialog('gear-dialog'); },
 };
 
 function dismissDialog(id) {
@@ -3075,7 +2819,8 @@ document.querySelectorAll('.dialog-overlay').forEach(overlay => {
 
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || signInWait) return;
-  const open = document.querySelector('.dialog-overlay:not(.hidden)');
+  // The last one is on top.
+  const open = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
   if (open) dismissDialog(open.id);
 });
 
@@ -3147,5 +2892,5 @@ clearCoffee();
 showPanel('recipe-empty');
 showTab('tab-home', { push: false });
 history.replaceState({ tab: 'tab-home' }, '');
-loadSetups();
+loadGear();
 loadVersion();

@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=61" />
+  <link rel="stylesheet" href="/static/style.css?v=64" />
 </head>
 <body>
   <div id="app">
@@ -36,11 +36,11 @@
           <path d="M32 15.5C26.5 22 26.5 27 32 32c5.5 5 5.5 10 0 16.5" stroke="var(--bg)" stroke-width="4" stroke-linecap="round"/>
         </svg>
         <span class="header-title">Barista AI</span>
-        <!-- Which setup a recipe belongs to, on every screen: a grind number
-             means something different on each. Tap to switch. -->
-        <button class="chip setup-chip" id="setup-chip" type="button" aria-haspopup="dialog">
-          <span id="setup-chip-name">—</span>
-          <svg class="setup-chip-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
+        <!-- Which grinder and machine a recipe is for, on every screen: a grind
+             number means something different on each. Tap to switch. -->
+        <button class="chip gear-chip" id="gear-chip" type="button" aria-haspopup="dialog">
+          <span id="gear-chip-name">—</span>
+          <svg class="gear-chip-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <!-- Which bundle you are actually running. Tap for detail, or to
              pull a newer one when the server has moved on. -->
@@ -136,7 +136,7 @@
               </div>
             </div>
             <div class="coffee-chips" id="coffee-chips"></div>
-            <p class="recipe-for" id="recipe-setup-line"></p>
+            <p class="recipe-for" id="recipe-gear-line"></p>
           </div>
 
           <!-- Arriving here to fine-tune means you have not brewed yet, so the
@@ -256,7 +256,7 @@
                 </div>
               </div>
               <p class="field-hint">
-                Your coffees, shots and setups are private to this account.
+                Your coffees and shots are private to this account.
               </p>
               <div class="account-actions" id="account-actions" hidden>
                 <button class="btn btn-sm btn-ghost btn-block" id="btn-export">Download my data</button>
@@ -268,48 +268,23 @@
           </div>
 
           <div class="settings-group">
-            <h2 class="settings-heading">Active Setup</h2>
+            <h2 class="settings-heading">Your gear</h2>
 
             <div class="setting-card">
-              <label class="field">
-                <span class="field-label">Current setup</span>
-                <select class="input" id="setup-select"></select>
-              </label>
-
-              <div class="gear-summary">
-                <div class="gear-row">
-                  <svg class="gear-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                    <circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
-                  </svg>
-                  <div>
-                    <span class="gear-role">Grinder</span>
-                    <span class="gear-name" id="active-grinder-name">—</span>
-                  </div>
-                </div>
-                <div class="gear-row">
-                  <svg class="gear-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                    <path d="M18 8h1a4 4 0 0 1 0 8h-1"/>
-                    <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
-                    <line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/>
-                  </svg>
-                  <div>
-                    <span class="gear-role">Espresso machine</span>
-                    <span class="gear-name" id="active-machine-name">—</span>
-                  </div>
-                </div>
-              </div>
-
-              <button class="btn btn-sm btn-ghost btn-block" id="btn-manage-setups">Manage setups</button>
+              <label class="field"><span class="field-label">Grinder</span>
+                <select class="input" id="settings-grinder"></select></label>
+              <button class="btn btn-sm btn-ghost btn-block" id="btn-add-grinder">Add a grinder</button>
             </div>
-          </div>
-
-          <div class="settings-group">
-            <h2 class="settings-heading">Equipment</h2>
 
             <div class="setting-card">
-              <p class="setting-card-note">Grinders and machines your setups can use.</p>
-              <div class="gear-list" id="equipment-summary-list"></div>
-              <button class="btn btn-sm btn-ghost btn-block" id="btn-open-equipment-manager">Manage equipment</button>
+              <label class="field"><span class="field-label">Espresso machine</span>
+                <select class="input" id="settings-machine"></select></label>
+              <button class="btn btn-sm btn-ghost btn-block" id="btn-add-machine">Add a machine</button>
+            </div>
+
+            <div class="setting-card" id="own-gear" hidden>
+              <p class="setting-card-note">Added by you</p>
+              <div class="gear-list" id="own-gear-list"></div>
             </div>
           </div>
 
@@ -403,7 +378,7 @@
         <p class="dialog-sub">This cannot be undone.</p>
       </div>
       <div class="dialog-body">
-        <p class="dialog-hint">Your coffees, shots, recipes, bag photos, setups, equipment and settings are deleted at once, and you are signed out everywhere.</p>
+        <p class="dialog-hint">Your coffees, shots, recipes, bag photos, gear and settings are deleted at once, and you are signed out everywhere.</p>
         <button class="btn btn-sm btn-ghost btn-block" id="btn-delete-export">Download my data first</button>
         <label class="field" id="delete-code-field" hidden>
           <span class="field-label">Code from the e-mail we just sent</span>
@@ -418,20 +393,29 @@
     </div>
   </div>
 
-  <!-- Switch brew setup. Two taps from anywhere, because a grind number is
-       only meaningful for one setup. -->
-  <div class="dialog-overlay hidden" id="setup-switch-dialog">
+  <!-- What the user brews with: asked on the first visit, and two taps from
+       anywhere after it, because a grind number is only meaningful for one
+       grinder and machine. -->
+  <div class="dialog-overlay hidden" id="gear-dialog">
     <div class="dialog-card">
       <div class="dialog-head">
-        <h3 class="dialog-title">Brewing with</h3>
-        <p class="dialog-sub">Switching recalculates the recipe for that setup.</p>
+        <h3 class="dialog-title" id="gear-dialog-title">Brewing with</h3>
+        <p class="dialog-sub" id="gear-dialog-sub"></p>
       </div>
       <div class="dialog-body">
-        <div class="setup-list" id="setup-switch-list"></div>
+        <div class="form-section">
+          <label class="field"><span class="field-label">Grinder</span>
+            <select class="input" id="gear-grinder"></select></label>
+          <button class="btn btn-sm btn-ghost" id="btn-gear-add-grinder">Mine isn't listed</button>
+        </div>
+        <div class="form-section">
+          <label class="field"><span class="field-label">Espresso machine</span>
+            <select class="input" id="gear-machine"></select></label>
+          <button class="btn btn-sm btn-ghost" id="btn-gear-add-machine">Mine isn't listed</button>
+        </div>
       </div>
       <div class="dialog-actions">
-        <button class="btn btn-ghost" id="btn-switch-manage">Manage setups…</button>
-        <button class="btn btn-ghost" id="btn-close-setup-switch">Close</button>
+        <button class="btn btn-primary" id="btn-gear-done">Done</button>
       </div>
     </div>
   </div>
@@ -708,60 +692,25 @@
     </div>
   </div>
 
-  <div class="dialog-overlay hidden" id="setup-manager-dialog">
+  <!-- Last in the page, so that it opens on top of the gear dialog. -->
+  <div class="dialog-overlay hidden" id="equipment-dialog">
     <div class="dialog-card">
       <div class="dialog-head">
-        <h3 class="dialog-title" id="setup-manager-title">Manage setups</h3>
-        <p class="dialog-sub">Create, edit, and switch grinder + machine presets.</p>
+        <h3 class="dialog-title" id="equipment-form-title">Add a grinder</h3>
       </div>
       <div class="dialog-body">
-        <div id="setup-manager-list" class="setup-list"></div>
         <div class="form-section">
-          <div class="form-section-title">Add / edit setup</div>
           <div class="form-grid">
-            <label class="field"><span class="field-label">Setup name</span>
-              <input class="input" id="setup-form-name" placeholder="e.g. Home espresso, Work" /></label>
-            <label class="field"><span class="field-label">Grinder</span>
-              <select class="input" id="setup-form-grinder-id"></select></label>
-            <label class="field"><span class="field-label">Espresso machine</span>
-              <select class="input" id="setup-form-machine-id"></select></label>
-          </div>
-        </div>
-      </div>
-      <div class="dialog-actions">
-        <button class="btn btn-ghost" id="btn-manage-equipment">Equipment…</button>
-        <button class="btn btn-primary" id="btn-save-setup">Save setup</button>
-        <button class="btn btn-ghost" id="btn-cancel-setup">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="dialog-overlay hidden" id="equipment-manager-dialog">
-    <div class="dialog-card">
-      <div class="dialog-head">
-        <h3 class="dialog-title">Manage Equipment</h3>
-        <p class="dialog-sub">Add, edit, or delete equipment. Setups only link to saved equipment.</p>
-      </div>
-      <div class="dialog-body">
-        <div class="setup-list" id="equipment-list"></div>
-        <div class="form-section">
-          <div class="form-section-title" id="equipment-form-title">Add Equipment</div>
-          <div class="form-grid">
-            <label class="field"><span class="field-label">Type</span>
-              <select class="input" id="equipment-form-type">
-                <option value="grinder">Grinder</option>
-                <option value="espresso_machine">Espresso Machine</option>
-              </select></label>
-            <label class="field"><span class="field-label">Brand</span>
-              <input class="input" id="equipment-form-brand" placeholder="e.g. Kingrinder" /></label>
+            <label class="field"><span class="field-label">Maker</span>
+              <input class="input" id="equipment-form-brand" maxlength="80" /></label>
             <label class="field"><span class="field-label">Model</span>
-              <input class="input" id="equipment-form-model" placeholder="e.g. K6" /></label>
+              <input class="input" id="equipment-form-model" maxlength="80" /></label>
           </div>
 
           <div class="form-section-title form-section-title-spaced">What it can do</div>
-          <p class="dialog-hint">Optional, but this is what lets the engine give
-            you a real grind number instead of asking you to measure one first.
-            Leave anything you don't know blank — it will abstain rather than guess.</p>
+          <p class="dialog-hint">Optional, but with these your first recipe can
+            name a grind setting. Leave blank what you don't know: a blank is
+            better than a guess.</p>
 
           <div class="form-grid" id="equipment-grinder-caps">
             <label class="field"><span class="field-label">Finest click</span>
@@ -799,18 +748,18 @@
 
           <label class="field"><span class="field-label">Where these numbers came from</span>
             <input class="input" id="equipment-form-spec-source" placeholder="link to the spec sheet or review" /></label>
-          <p class="dialog-hint">A capability row without a source is a guess.
-            Paste the link you got the numbers from.</p>
+          <p class="dialog-hint">Paste the link you got the numbers from, so you
+            can check them later.</p>
         </div>
       </div>
       <div class="dialog-actions">
-        <button class="btn btn-ghost" id="btn-cancel-equipment-edit" hidden>Cancel edit</button>
-        <button class="btn btn-primary" id="btn-save-equipment">Save equipment</button>
-        <button class="btn btn-ghost" id="btn-close-equipment">Close</button>
+        <button class="btn btn-ghost" id="btn-delete-equipment" hidden>Delete</button>
+        <button class="btn btn-primary" id="btn-save-equipment">Save</button>
+        <button class="btn btn-ghost" id="btn-close-equipment">Cancel</button>
       </div>
     </div>
   </div>
 
-  <script src="/static/app.js?v=61"></script>
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>

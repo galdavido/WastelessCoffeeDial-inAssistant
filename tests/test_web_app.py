@@ -83,6 +83,30 @@ class TestWebAppWiring(unittest.TestCase):
         self.assertEqual(set(bare), allowed)
         self.assertEqual(bare.count("path"), 1, "only apiFetch passes a path on")
 
+    def test_the_page_knows_gear_not_setups(self) -> None:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        for name, text in (("index.html", html), ("app.js", script)):
+            self.assertIsNone(re.search("setup", text, re.IGNORECASE), name)
+        self.assertIn("/api/gear", script)
+        for element in (
+            "gear-dialog",
+            "gear-grinder",
+            "gear-machine",
+            "settings-grinder",
+            "settings-machine",
+            "btn-add-grinder",
+            "btn-add-machine",
+        ):
+            self.assertEqual(html.count(f'id="{element}"'), 1, element)
+
+    def test_every_element_the_script_asks_for_exists(self) -> None:
+        """on() and $() pass over a missing id in silence."""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        wanted = set(re.findall(r"(?:\bon|\$)\('([\w-]+)'", script))
+        self.assertEqual({i for i in wanted if f'id="{i}"' not in html}, set())
+
     def test_pages_carry_no_inline_styles(self) -> None:
         """The CSP is default-src 'self', so inline styles are silently dropped.
 
