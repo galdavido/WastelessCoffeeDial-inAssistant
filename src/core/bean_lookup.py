@@ -22,8 +22,10 @@ from ai.web_lookup import (
     FACTS,
     Answer,
     Fact,
-    LookupUnavailable,
     look_up,
+)
+from ai.web_tools import (
+    LookupUnavailable,
     lookup_configured,
     prepare_model,
     release_model,
