@@ -17,7 +17,7 @@ import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 TasteAxis = Literal["very_sour", "sour", "balanced", "bitter", "very_bitter"]
 ConstantKind = Literal["PHYSICS", "LITERATURE", "CALIBRATED", "HEURISTIC"]
@@ -1199,6 +1199,9 @@ class Recipe:
     # there is enough variation to say whether changing it helps.
     preinfusion_s: float | None = None
     pause_s: float | None = None
+    # True when those two only repeat the user's habit, rather than ask for a
+    # different preparation.
+    prep_is_usual: bool = False
     basis: Basis = "prior"
     confidence: float = 0.0
     guardrails_hit: tuple[str, ...] = ()
@@ -1848,9 +1851,18 @@ def preinfusion_experiment(
     )
 
 
+class PrepAdvice(NamedTuple):
+    """Pre-infusion and rest, and whether they only repeat the user's habit."""
+
+    preinfusion_s: float | None
+    pause_s: float | None
+    note: str
+    is_usual: bool = True
+
+
 def prep_advice(
     shots: Sequence[ShotRecord],
-) -> tuple[float | None, float | None, str]:
+) -> PrepAdvice:
     """Suggest pre-infusion and pause durations, or explain why it can't yet.
 
     Gated on data like every other learned quantity. Below the threshold this
@@ -1860,7 +1872,7 @@ def prep_advice(
     """
     recorded = [s for s in shots if s.preinfusion_s is not None and s.preinfusion_s > 0]
     if not recorded:
-        return (
+        return PrepAdvice(
             None,
             None,
             (
@@ -1874,7 +1886,7 @@ def prep_advice(
     pause = statistics.median(pauses) if pauses else None
 
     if len(recorded) < value_of("min_shots_for_prep_advice"):
-        return (
+        return PrepAdvice(
             pi,
             pause,
             (
@@ -1887,7 +1899,7 @@ def prep_advice(
 
     distinct = {round(s.preinfusion_s) for s in recorded if s.preinfusion_s}
     if len(distinct) < 2:
-        return (
+        return PrepAdvice(
             pi,
             pause,
             (
@@ -1922,7 +1934,7 @@ def prep_advice(
     habit_pi, habit_pause = routine(habit)
     comparable = [d for d in groups if len(rated(d)) >= needed]
     if habit not in comparable or len(comparable) < 2:
-        return (
+        return PrepAdvice(
             habit_pi,
             habit_pause,
             (
@@ -1935,7 +1947,7 @@ def prep_advice(
     best = max(comparable, key=lambda d: (statistics.median(rated(d)), d == habit))
     best_pi, best_pause = routine(best)
     if best == habit:
-        return (
+        return PrepAdvice(
             habit_pi,
             habit_pause,
             (
@@ -1943,7 +1955,7 @@ def prep_advice(
                 f"as at the other durations you have tried, so keep it."
             ),
         )
-    return (
+    return PrepAdvice(
         best_pi,
         best_pause,
         (
@@ -1951,6 +1963,7 @@ def prep_advice(
             f"at your usual {habit_pi:g} s, over at least {needed} rated shots "
             f"each" + (f", with a {best_pause:g} s rest" if best_pause else "") + "."
         ),
+        is_usual=False,
     )
 
 

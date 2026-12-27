@@ -316,21 +316,22 @@ class TestResistanceCorroboration(unittest.TestCase):
 
 class TestPrepAdvice(unittest.TestCase):
     def test_nothing_recorded_explains_why_it_matters(self) -> None:
-        pi, pause, note = prep_advice([_shot(33, 28.0)])
+        pi, pause, note, _ = prep_advice([_shot(33, 28.0)])
         self.assertIsNone(pi)
         self.assertIsNone(pause)
         self.assertIn("not recorded", note)
 
     def test_sparse_data_echoes_the_users_own_routine(self) -> None:
         shots = [_shot(33, 28.0, preinfusion_s=8.0, pause_s=5.0) for _ in range(3)]
-        pi, pause, note = prep_advice(shots)
+        pi, pause, note, is_usual = prep_advice(shots)
+        self.assertTrue(is_usual)
         self.assertEqual(pi, 8.0)
         self.assertEqual(pause, 5.0)
         self.assertIn("comparable", note)
 
     def test_one_duration_only_asks_for_variation(self) -> None:
         shots = [_shot(33, 28.0, preinfusion_s=8.0) for _ in range(10)]
-        _, _, note = prep_advice(shots)
+        _, _, note, _ = prep_advice(shots)
         self.assertIn("nothing to compare", note)
 
     def test_with_variation_it_reports_the_best_rated_routine(self) -> None:
@@ -341,7 +342,8 @@ class TestPrepAdvice(unittest.TestCase):
                 for _ in range(5)
             ],
         ]
-        pi, pause, note = prep_advice(shots)
+        pi, pause, note, is_usual = prep_advice(shots)
+        self.assertFalse(is_usual)
         self.assertEqual(pi, 12.0)
         self.assertEqual(pause, 6.0)
         self.assertIn("rate better", note)
@@ -352,7 +354,7 @@ class TestPrepAdvice(unittest.TestCase):
             *[_shot(33, 28.0, preinfusion_s=2.0, rating=3) for _ in range(9)],
             _shot(33, 28.0, preinfusion_s=5.0, rating=5),
         ]
-        pi, _, note = prep_advice(shots)
+        pi, _, note, _ = prep_advice(shots)
         self.assertEqual(pi, 2.0)
         self.assertIn("still unmeasured", note)
 
@@ -361,7 +363,7 @@ class TestPrepAdvice(unittest.TestCase):
             *[_shot(33, 28.0, preinfusion_s=2.0, rating=4) for _ in range(6)],
             *[_shot(33, 28.0, preinfusion_s=5.0, rating=4) for _ in range(3)],
         ]
-        pi, _, note = prep_advice(shots)
+        pi, _, note, _ = prep_advice(shots)
         self.assertEqual(pi, 2.0)
         self.assertIn("keep it", note)
 
@@ -370,7 +372,7 @@ class TestPrepAdvice(unittest.TestCase):
             *[_shot(33, 28.0, preinfusion_s=2.0, rating=3) for _ in range(6)],
             *[_shot(33, 28.0, preinfusion_s=5.0) for _ in range(4)],
         ]
-        pi, _, _ = prep_advice(shots)
+        pi, _, _, _ = prep_advice(shots)
         self.assertEqual(pi, 2.0)
 
 

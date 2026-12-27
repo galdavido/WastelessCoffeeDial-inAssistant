@@ -50,6 +50,8 @@
   /* Ink on a clay or sage fill. White fails contrast on both. */
   --on-accent:  #201208;
   --success:    #7E9B6F;
+  /* What the engine recommended. Sage light enough to read as small text. */
+  --rec:        #9DB98E;
   --crema:      #F2E7D8;
   --text-1:     #EDE2D6;
   --text-2:     #A99687;
@@ -1195,13 +1197,73 @@ select.input { background-image: none; }
 }
 .wizard-actions .btn-block { flex: 1; }
 
+/* ── Step 1 rulers ──────────────────────────────────────────────────────── */
+.dial {
+  flex-shrink: 0;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 0 6px;
+}
+.dial-head,
+.dial-value {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 16px;
+}
+.dial-note { font-size: 13px; font-weight: 600; color: var(--rec); }
+.dial-note.is-off { color: var(--accent); }
+.dial-note.is-none { color: var(--text-2); }
+.dial-nudge {
+  width: 44px; height: 44px; flex-shrink: 0;
+  background: var(--bg-input); border: 1px solid var(--border-2); border-radius: 12px;
+  color: var(--text-1); font: inherit; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.dial-number {
+  width: 130px; padding: 0; text-align: center;
+  background: none; border: 0; border-radius: 8px; outline: none;
+  font-family: var(--font-display); font-size: 42px; line-height: 1.15;
+  font-variant-numeric: tabular-nums; color: var(--text-1);
+}
+.dial-number::placeholder { color: var(--text-3); }
+.dial-number:focus { box-shadow: 0 2px 0 var(--accent); }
+.dial-ruler { position: relative; height: 66px; margin-top: 6px; }
+.dial-tape {
+  display: flex; height: 66px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  touch-action: pan-x pan-y; cursor: grab; user-select: none;
+  overscroll-behavior-x: contain;
+}
+.dial-tape::-webkit-scrollbar { display: none; }
+/* Half a ruler of margin at both ends, so the first and last tick can reach
+   the needle, and scrollLeft 0 is exactly the minimum. */
+.dial-tape::before,
+.dial-tape::after { content: ""; flex: 0 0 50%; }
+.dial-tape svg { flex: none; overflow: visible; }
+.dial-tape:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.dial-tape line { stroke: var(--border-2); stroke-width: 2; }
+.dial-tape line.is-major { stroke: var(--text-3); }
+.dial-tape line.is-mark { stroke: var(--rec); stroke-width: 4; }
+.dial-tape text { fill: var(--text-2); font-size: 12px; }
+.dial-tape text.is-mark { fill: var(--rec); font-size: 13px; font-weight: 700; }
+.dial-needle {
+  position: absolute; left: 50%; top: 0; width: 4px; height: 34px; margin-left: -2px;
+  background: var(--accent); border-radius: 2px; pointer-events: none;
+}
+.dial-reset {
+  display: block; margin: 0 auto; min-height: 36px; padding: 0 16px;
+  background: none; border: 0; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--rec);
+}
+/* Kept in place when there is nothing to undo, so the page does not jump. */
+.dial-reset.is-idle { visibility: hidden; }
+
 /* ── The timer: the whole surface is the button ─────────────────────────── */
 /* Both hands are on the machine, so there is nothing to aim at. */
 .timer-surface {
   position: relative;
-  flex: 1;
+  /* Grows to fill, never shrinks below its text: a short phone scrolls. */
+  flex: 1 0 auto;
   width: 100%;
   min-height: 300px;
+  font-family: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 6px;
   background: var(--bg-card);
@@ -1216,45 +1278,71 @@ select.input { background-image: none; }
 }
 .timer-surface[data-stage="infusing"],
 .timer-surface[data-stage="resting"] { border-color: var(--accent-dim); }
-.timer-surface[data-stage="pulling"],
-.timer-surface[data-stage="done"] { border-color: var(--success); }
+.timer-surface[data-band="in"] { border-color: var(--success); }
 
 /* One turn per minute; renderTimer() moves the dash offset. */
+.timer-face {
+  position: relative;
+  width: min(100%, 318px, 44dvh); aspect-ratio: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px;
+}
 .timer-ring {
-  position: absolute; left: 50%; top: 50%;
-  width: 272px; height: 272px;
-  transform: translate(-50%, -50%) rotate(-90deg);
+  position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
 .timer-ring-track,
-.timer-ring-arc { fill: none; stroke-width: 7; }
+.timer-ring-arc,
+.timer-ring-target { fill: none; stroke-width: 7; }
 .timer-ring-track { stroke: var(--bg-input); }
 .timer-ring-arc {
-  stroke: var(--accent); stroke-linecap: round;
+  stroke: var(--accent);
   stroke-dasharray: 678.58; stroke-dashoffset: 678.58;
   transition: stroke .2s var(--ease);
 }
+/* What the phase aims for, just outside the sweep. */
+.timer-ring-target { stroke: var(--rec); stroke-width: 5; }
+.timer-ring-label { fill: var(--rec); font-size: 12px; font-weight: 700; }
 .timer-surface[data-stage="idle"] .timer-ring-arc { opacity: 0; }
-.timer-surface[data-stage="pulling"] .timer-ring-arc,
-.timer-surface[data-stage="done"] .timer-ring-arc { stroke: var(--success); }
+.timer-surface[data-band="in"] .timer-ring-arc { stroke: var(--success); }
+.timer-surface[data-band="past"] .timer-ring-arc { stroke: var(--warn); }
 .timer-phase {
   font-size: 14px; font-weight: 500; color: var(--text-2);
 }
 .timer-clock {
   font-family: var(--font-display);
-  font-size: 88px; font-weight: 400; line-height: 1;
+  font-size: 84px; font-weight: 400; line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
 }
-.timer-clock, .timer-phase, .timer-prompt { position: relative; }
-.timer-surface[data-stage="pulling"] .timer-clock { color: var(--success); }
+.timer-clock, .timer-phase, .timer-aim { position: relative; }
+.timer-surface[data-band="in"] .timer-clock { color: var(--rec); }
+.timer-surface[data-band="past"] .timer-clock,
+.timer-surface[data-band="past"] .timer-aim { color: var(--warn); }
+.timer-aim { min-height: 20px; font-size: 14px; font-weight: 600; color: var(--rec); }
+.timer-stop {
+  font-family: var(--font-display); font-size: 32px; line-height: 1.1;
+  color: var(--crema);
+}
 .timer-prompt {
   font-size: 15px; color: var(--text-2); text-align: center; max-width: 260px;
 }
-.timer-marks {
-  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
-  min-height: 28px;
+.timer-plan {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px;
+  font-size: 13px; color: var(--text-2);
 }
+.timer-plan b { color: var(--text-1); font-weight: 600; }
+.timer-marks {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+}
+.timer-cell {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 12px; padding: 7px 10px;
+}
+.timer-cell.is-current { border-color: var(--accent); }
+.timer-cell-label { font-size: 12px; color: var(--text-2); }
+.timer-cell-value { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timer-cell-goal { min-height: 17px; font-size: 12px; font-weight: 600; color: var(--rec); }
 .timer-tools { display: flex; gap: 10px; justify-content: center; }
 
 /* ── Behind the curtain: the fit view ────────────────────────────────────── */

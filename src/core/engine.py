@@ -252,19 +252,23 @@ def recommend(
     )
     pi_s: float | None
     pause_s: float | None
+    prep_is_usual = False
     if experiment is not None:
         pi_s, pause_s = experiment.preinfusion_s, experiment.pause_s
         # The experiment's note replaces prep_advice's, which would otherwise
         # tell the user to keep pre-infusion exactly where it is.
         prep_notes.append(experiment.note)
     else:
-        pi_s, pause_s, prep_note = prep_advice(history)
-        prep_notes.append(prep_note)
+        advice = prep_advice(history)
+        pi_s, pause_s = advice.preinfusion_s, advice.pause_s
+        prep_is_usual = advice.is_usual and pi_s is not None
+        prep_notes.append(advice.note)
 
     recipe = replace(
         recipe,
         preinfusion_s=pi_s,
         pause_s=pause_s,
+        prep_is_usual=prep_is_usual,
         notes=recipe.notes + tuple(prep_notes),
     )
 
@@ -465,6 +469,7 @@ def serialize_result(result: EngineResult) -> dict[str, Any]:
             "target_time_s": recipe.target_time_s,
             "preinfusion_s": recipe.preinfusion_s,
             "pause_s": recipe.pause_s,
+            "prep_is_usual": recipe.prep_is_usual,
             "basis": recipe.basis,
             "confidence": recipe.confidence,
             "guardrails_hit": list(recipe.guardrails_hit),
