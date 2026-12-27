@@ -50,6 +50,8 @@
   /* Ink on a clay or sage fill. White fails contrast on both. */
   --on-accent:  #201208;
   --success:    #7E9B6F;
+  /* What the engine recommended. Sage light enough to read as small text. */
+  --rec:        #9DB98E;
   --crema:      #F2E7D8;
   --text-1:     #EDE2D6;
   --text-2:     #A99687;
@@ -85,7 +87,25 @@
 }
 html, body { height: 100%; background: var(--bg); color: var(--text-1); font-family: var(--font-ui); -webkit-font-smoothing: antialiased; }
 
+/* Quick taps on a − / + must not count as iOS's double-tap zoom. Pinching
+   still works. Not enough on its own on an iPhone: app.js does the rest. Set on the controls too, not only the page: older Safari reads
+   it from the element that was touched. */
+html, button, label, a, input, select { touch-action: manipulation; }
+
 #app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+/* An installed app on iOS 26 is laid out too short by exactly the status bar,
+   though the page still starts beneath it: a dead strip opens at the bottom.
+   Sized to the real screen here, and the fixed layers measured from the top so
+   they do not depend on the short viewport. The min() leaves a system that has
+   no top inset, or reports the right height, exactly as it was. */
+@media (display-mode: standalone) {
+  :root { --app-h: min(100vh, calc(100dvh + env(safe-area-inset-top, 0px))); }
+  html, body, #app { height: var(--app-h); }
+  .wizard-overlay,
+  .dialog-overlay { bottom: auto !important; height: var(--app-h); }
+  .bottom-nav { bottom: auto !important; top: calc(var(--app-h) - 64px - var(--nav-gap)); }
+}
 
 .hidden { display: none !important; }
 [hidden] { display: none !important; }
@@ -154,31 +174,16 @@ body.modal-open .tab-panel { overflow: hidden; }
    from behind rather than outlined. */
 .hero-card {
   position: relative;
-  display: flex; flex-direction: column; align-items: center;
-  padding: 26px 20px 22px;
-  border-radius: var(--radius-lg);
-  background:
-    radial-gradient(120% 90% at 50% -20%, rgba(198, 123, 69, .11), transparent 62%),
-    linear-gradient(180deg, var(--bg-input), var(--bg-card));
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 14px 14px 18px;
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--bg-input), var(--bg-card));
   border: 1px solid var(--border);
   box-shadow: var(--lift);
-  overflow: hidden;
 }
-.scan-hero {
-  display: flex; flex-direction: column; align-items: center;
-  gap: 10px; text-align: center; margin-bottom: 22px;
-}
-.scan-ring {
-  width: 92px; height: 92px;
-  border-radius: 50%;
-  border: 1px solid var(--border-2);
-  background: var(--bg);
-  display: flex; align-items: center; justify-content: center;
-  margin-bottom: 4px;
-}
-.scan-ring-icon { width: 40px; height: 40px; color: var(--accent); }
-.scan-title { font-family: var(--font-display); font-size: 27px; font-weight: 400; color: var(--crema); }
-.scan-subtitle { font-size: 13px; color: var(--text-2); line-height: 1.45; max-width: 270px; }
+.scan-hero { min-width: 0; }
+.scan-title { font-family: var(--font-display); font-size: 22px; font-weight: 400; line-height: 1.2; color: var(--crema); }
+.scan-subtitle { font-size: 13px; color: var(--text-2); line-height: 1.4; }
 .file-input-hidden {
   position: absolute;
   width: 1px;
@@ -575,10 +580,7 @@ select.input { background-image: none; }
 }
 .btn-sm.btn-primary { box-shadow: inset 0 0 0 1px rgba(0,0,0,.24); }
 
-.btn-scan {
-  width: 100%; max-width: 320px; padding: 15px 20px; font-size: 20px;
-  border-radius: 14px;
-}
+.btn-scan { flex-shrink: 0; min-height: 44px; padding: 9px 18px; }
 .btn-scan svg { width: 20px; height: 20px; }
 .btn-success svg { width: 16px; height: 16px; }
 
@@ -837,34 +839,6 @@ select.input { background-image: none; }
 
   .tab-panel {
     padding: 14px 12px calc(var(--nav-h) + 12px);
-  }
-
-  .scan-hero {
-    margin-bottom: 22px;
-  }
-
-  .scan-ring {
-    width: 94px;
-    height: 94px;
-  }
-
-  .scan-ring-icon {
-    width: 42px;
-    height: 42px;
-  }
-
-  .scan-title {
-    font-size: 23px;
-  }
-
-  .scan-subtitle {
-    font-size: 12px;
-    max-width: 250px;
-  }
-
-  .btn-scan {
-    max-width: 100%;
-    padding: 14px 18px;
   }
 
   .coffee-card,
@@ -1166,7 +1140,8 @@ select.input { background-image: none; }
   background: var(--bg);
   display: flex; flex-direction: column;
   padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  /* The buttons bring 18px of their own, so only the rest of the inset. */
+  padding-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - 18px));
 }
 .wizard-head {
   flex-shrink: 0;
@@ -1188,6 +1163,7 @@ select.input { background-image: none; }
 }
 .wizard-body { flex: 1; overflow-y: auto; padding: 18px; }
 .wizard-pane { display: flex; flex-direction: column; gap: 16px; height: 100%; }
+#wizard-step-1, #wizard-step-2 { gap: 12px; }
 .wizard-actions {
   flex-shrink: 0;
   display: flex; gap: 10px; padding: 12px 18px 18px;
@@ -1195,13 +1171,75 @@ select.input { background-image: none; }
 }
 .wizard-actions .btn-block { flex: 1; }
 
+/* ── Step 1 rulers ──────────────────────────────────────────────────────── */
+.dial {
+  flex-shrink: 0;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 0 6px;
+}
+.dial-head,
+.dial-value {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 16px;
+}
+.dial-head { gap: 4px; min-height: 20px; }
+.dial-note { margin-left: auto; font-size: 13px; white-space: nowrap; font-weight: 600; color: var(--rec); }
+.dial-note.is-off { color: var(--accent); }
+.dial-note.is-none { color: var(--text-2); }
+.dial-nudge {
+  width: 44px; height: 44px; flex-shrink: 0;
+  background: var(--bg-input); border: 1px solid var(--border-2); border-radius: 12px;
+  color: var(--text-1); font: inherit; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.dial-number {
+  width: 130px; padding: 0; text-align: center;
+  background: none; border: 0; border-radius: 8px; outline: none;
+  font-family: var(--font-display); font-size: 42px; line-height: 1.15;
+  font-variant-numeric: tabular-nums; color: var(--text-1);
+}
+.dial-number::placeholder { color: var(--text-3); }
+.dial-number:focus { box-shadow: 0 2px 0 var(--accent); }
+.dial-ruler { position: relative; height: 66px; margin-top: 6px; }
+.dial-tape {
+  display: flex; height: 66px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  touch-action: pan-x pan-y; cursor: grab; user-select: none;
+  overscroll-behavior-x: contain;
+}
+.dial-tape::-webkit-scrollbar { display: none; }
+/* Half a ruler of margin at both ends, so the first and last tick can reach
+   the needle, and scrollLeft 0 is exactly the minimum. */
+.dial-tape::before,
+.dial-tape::after { content: ""; flex: 0 0 50%; }
+.dial-tape svg { flex: none; overflow: visible; }
+.dial-tape:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.dial-tape line { stroke: var(--border-2); stroke-width: 2; }
+.dial-tape line.is-major { stroke: var(--text-3); }
+.dial-tape line.is-mark { stroke: var(--rec); stroke-width: 4; }
+.dial-tape text { fill: var(--text-2); font-size: 12px; }
+.dial-tape text.is-mark { fill: var(--rec); font-size: 13px; font-weight: 700; }
+.dial-needle {
+  position: absolute; left: 50%; top: 0; width: 4px; height: 34px; margin-left: -2px;
+  background: var(--accent); border-radius: 2px; pointer-events: none;
+}
+/* In the heading, so a card needs no empty row held for it. The padding makes
+   it a finger-sized target without moving anything. */
+.dial-reset {
+  margin: -12px -16px -8px 0; padding: 12px 16px 8px 8px;
+  background: none; border: 0; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--rec);
+  text-decoration: underline; text-underline-offset: 3px; white-space: nowrap;
+}
+
 /* ── The timer: the whole surface is the button ─────────────────────────── */
 /* Both hands are on the machine, so there is nothing to aim at. */
 .timer-surface {
   position: relative;
-  flex: 1;
+  /* Grows to fill, never shrinks below its text: a short phone scrolls. */
+  flex: 1 0 auto;
   width: 100%;
   min-height: 300px;
+  font-family: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 6px;
   background: var(--bg-card);
@@ -1211,50 +1249,76 @@ select.input { background-image: none; }
   color: var(--text-1);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  padding: 20px;
+  padding: 12px 16px;
   transition: border-color .2s var(--ease);
 }
 .timer-surface[data-stage="infusing"],
 .timer-surface[data-stage="resting"] { border-color: var(--accent-dim); }
-.timer-surface[data-stage="pulling"],
-.timer-surface[data-stage="done"] { border-color: var(--success); }
+.timer-surface[data-band="in"] { border-color: var(--success); }
 
 /* One turn per minute; renderTimer() moves the dash offset. */
+.timer-face {
+  position: relative;
+  width: min(100%, 300px, 40dvh); aspect-ratio: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px;
+}
 .timer-ring {
-  position: absolute; left: 50%; top: 50%;
-  width: 272px; height: 272px;
-  transform: translate(-50%, -50%) rotate(-90deg);
+  position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
 .timer-ring-track,
-.timer-ring-arc { fill: none; stroke-width: 7; }
+.timer-ring-arc,
+.timer-ring-target { fill: none; stroke-width: 7; }
 .timer-ring-track { stroke: var(--bg-input); }
 .timer-ring-arc {
-  stroke: var(--accent); stroke-linecap: round;
+  stroke: var(--accent);
   stroke-dasharray: 678.58; stroke-dashoffset: 678.58;
   transition: stroke .2s var(--ease);
 }
+/* What the phase aims for, just outside the sweep. */
+.timer-ring-target { stroke: var(--rec); stroke-width: 5; }
+.timer-ring-label { fill: var(--rec); font-size: 12px; font-weight: 700; }
 .timer-surface[data-stage="idle"] .timer-ring-arc { opacity: 0; }
-.timer-surface[data-stage="pulling"] .timer-ring-arc,
-.timer-surface[data-stage="done"] .timer-ring-arc { stroke: var(--success); }
+.timer-surface[data-band="in"] .timer-ring-arc { stroke: var(--success); }
+.timer-surface[data-band="past"] .timer-ring-arc { stroke: var(--warn); }
 .timer-phase {
   font-size: 14px; font-weight: 500; color: var(--text-2);
 }
 .timer-clock {
   font-family: var(--font-display);
-  font-size: 88px; font-weight: 400; line-height: 1;
+  font-size: 84px; font-weight: 400; line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
 }
-.timer-clock, .timer-phase, .timer-prompt { position: relative; }
-.timer-surface[data-stage="pulling"] .timer-clock { color: var(--success); }
+.timer-clock, .timer-phase, .timer-aim { position: relative; }
+.timer-surface[data-band="in"] .timer-clock { color: var(--rec); }
+.timer-surface[data-band="past"] .timer-clock,
+.timer-surface[data-band="past"] .timer-aim { color: var(--warn); }
+.timer-aim { min-height: 20px; font-size: 14px; font-weight: 600; color: var(--rec); }
+.timer-stop {
+  font-family: var(--font-display); font-size: 32px; line-height: 1.1;
+  color: var(--crema);
+}
 .timer-prompt {
   font-size: 15px; color: var(--text-2); text-align: center; max-width: 260px;
 }
-.timer-marks {
-  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
-  min-height: 28px;
+.timer-plan {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px;
+  font-size: 13px; color: var(--text-2);
 }
+.timer-plan b { color: var(--text-1); font-weight: 600; }
+.timer-marks {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+}
+.timer-cell {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 12px; padding: 7px 10px;
+}
+.timer-cell.is-current { border-color: var(--accent); }
+.timer-cell-label { font-size: 12px; color: var(--text-2); }
+.timer-cell-value { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timer-cell-goal { min-height: 17px; font-size: 12px; font-weight: 600; color: var(--rec); }
 .timer-tools { display: flex; gap: 10px; justify-content: center; }
 
 /* ── Behind the curtain: the fit view ────────────────────────────────────── */

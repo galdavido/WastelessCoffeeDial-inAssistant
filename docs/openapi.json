@@ -2230,6 +2230,10 @@
             ],
             "title": "Preinfusion S"
           },
+          "prep_is_usual": {
+            "title": "Prep Is Usual",
+            "type": "boolean"
+          },
           "step": {
             "anyOf": [
               {
@@ -2288,6 +2292,7 @@
           "target_time_s",
           "preinfusion_s",
           "pause_s",
+          "prep_is_usual",
           "basis",
           "confidence",
           "guardrails_hit",

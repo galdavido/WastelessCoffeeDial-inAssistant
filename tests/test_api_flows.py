@@ -347,6 +347,18 @@ class TestScanAndPull(FlowTestCase):
             ):
                 self.assertIn(key, row.inputs_json)
 
+    def test_a_repeated_preinfusion_habit_is_labelled_as_usual(self) -> None:
+        self.make_setup()
+        scan = self.scan()
+        self.assertFalse(scan["recipe"]["prep_is_usual"])
+        self.log_shot(scan["coffee_data"], preinfusion_s=8.0, pause_s=4.0)
+        bean_id = self.only_coffee()["bean_id"]
+        recipe = self.ok(
+            self.api.post("/api/recommendation", json={"bean_id": bean_id})
+        )["recipe"]
+        self.assertEqual((recipe["preinfusion_s"], recipe["pause_s"]), (8.0, 4.0))
+        self.assertTrue(recipe["prep_is_usual"])
+
     def test_the_fit_view_shows_the_pass_the_recipe_came_from(self) -> None:
         self.make_setup()
         scan = self.scan()

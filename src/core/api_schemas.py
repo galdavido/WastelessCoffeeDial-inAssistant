@@ -43,6 +43,9 @@ class RecipeOut(_Strict):
     target_time_s: float | None
     preinfusion_s: float | None
     pause_s: float | None
+    # Pre-infusion and rest repeat the user's habit; false when the engine
+    # recommends a different preparation, or has none to give.
+    prep_is_usual: bool
     basis: Basis
     confidence: float
     guardrails_hit: list[str]
