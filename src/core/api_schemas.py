@@ -403,6 +403,8 @@ class VersionOut(_Strict):
     engine_version: str
     # Whether the experimental AI card is switched on here.
     ai_suggestion: bool
+    # Whether the experimental sound timer is switched on here.
+    sound_timer: bool
 
 
 class WhoamiOut(_Strict):

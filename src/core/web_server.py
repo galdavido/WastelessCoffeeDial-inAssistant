@@ -16,7 +16,7 @@ from core.auth import warn_if_misconfigured
 from core.bean_lookup import start_nightly
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
 from core.routes import register_routes
-from core.routes.common import STATIC_DIR
+from core.routes.common import STATIC_DIR, sound_timer_enabled
 from database.database import engine
 
 logging.basicConfig(
@@ -76,6 +76,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for header, value in _SECURITY_HEADERS.items():
             response.headers.setdefault(header, value)
+        if sound_timer_enabled():
+            response.headers["Permissions-Policy"] = (
+                "camera=(self), microphone=(self), geolocation=()"
+            )
         if _must_revalidate(request.url.path):
             response.headers["Cache-Control"] = "no-cache"
         return response

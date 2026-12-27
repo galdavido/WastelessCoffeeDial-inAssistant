@@ -53,6 +53,9 @@ services:
       # EXPERIMENTAL: the AI suggestion card on the Recipe tab. On here only;
       # compose.prod.yaml leaves it unset, which means off.
       WCDA_AI_SUGGESTION: ${WCDA_AI_SUGGESTION:-1}
+      # EXPERIMENTAL: timing the pump by ear beside the taps. Also dev only: it
+      # lets the page ask for the microphone.
+      WCDA_SOUND_TIMER: ${WCDA_SOUND_TIMER:-1}
       # Nightly search for a missing roast level or process. Needs the two
       # services of the `lookup` profile below.
       WCDA_BEAN_LOOKUP: ${WCDA_BEAN_LOOKUP:-}

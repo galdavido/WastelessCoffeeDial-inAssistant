@@ -1321,6 +1321,21 @@ select.input { background-image: none; }
 .timer-cell-goal { min-height: 17px; font-size: 12px; font-weight: 600; color: var(--rec); }
 .timer-tools { display: flex; gap: 10px; justify-content: center; }
 
+.sound-panel { border-top: 1px solid var(--border); padding-top: 12px; }
+.sound-panel .timer-tools { margin-top: 10px; }
+/* Opened from inside the wizard, which covers the ordinary dialogs. */
+#sound-teach-dialog, #sound-compare-dialog { z-index: 130; }
+.sound-live {
+  font-family: var(--font-display); font-size: 26px; color: var(--crema);
+  min-height: 1.4em; margin-top: 14px;
+}
+.sound-table {
+  width: 100%; border-collapse: collapse;
+  font-size: 13px; font-variant-numeric: tabular-nums; text-align: right;
+}
+.sound-table th { font-weight: 500; color: var(--text-2); }
+.sound-table th, .sound-table td { padding: 6px 4px; border-bottom: 1px solid var(--border); }
+
 /* ── Behind the curtain: the fit view ────────────────────────────────────── */
 /* A reading view inside a dialog, so it is set as a short document: serif
    heads, an uppercase standfirst, and cards that hold the drawing. Wider than

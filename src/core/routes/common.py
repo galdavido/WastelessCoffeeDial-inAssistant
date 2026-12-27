@@ -22,6 +22,12 @@ logger = logging.getLogger("wcda.routes")
 STATIC_DIR = Path(__file__).resolve().parents[2] / "web" / "static"
 
 
+def sound_timer_enabled() -> bool:
+    """The experimental sound timer. Off unless set, so the friends instance
+    neither shows it nor lets a page ask for the microphone."""
+    return os.getenv("WCDA_SOUND_TIMER", "").strip().lower() in ("1", "true", "on")
+
+
 @cache
 def uploads_dir() -> Path | None:
     """Where bag photos are kept, or None when nowhere is writable.

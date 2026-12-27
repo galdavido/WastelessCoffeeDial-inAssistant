@@ -14,7 +14,7 @@ from ai.suggestion import suggestion_enabled
 from ..api_schemas import VersionOut, WhoamiOut
 from ..auth import auth_mode, get_owner
 from ..engine import ENGINE_VERSION
-from .common import STATIC_DIR
+from .common import STATIC_DIR, sound_timer_enabled
 
 _CACHE_VERSION_RE = re.compile(r"const CACHE\s*=\s*'wcda-v(\d+)'")
 
@@ -76,6 +76,7 @@ def get_version() -> dict[str, Any]:
         "asset_version": _ASSET_VERSION,
         "engine_version": ENGINE_VERSION,
         "ai_suggestion": suggestion_enabled(),
+        "sound_timer": sound_timer_enabled(),
     }
 
 

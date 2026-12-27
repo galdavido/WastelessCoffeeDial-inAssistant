@@ -146,7 +146,9 @@ document.addEventListener('touchend', (e) => {
 
 /* ── Dialogs ────────────────────────────────────────────────────────────── */
 function syncModalScrollLock() {
-  const anyOpen = document.querySelector('.dialog-overlay:not(.hidden)') !== null;
+  const anyOpen = document.querySelector(
+    '.dialog-overlay:not(.hidden), .wizard-overlay:not(.hidden)',
+  ) !== null;
   document.body.classList.toggle('modal-open', anyOpen);
 }
 
@@ -1764,6 +1766,7 @@ function advanceTimer() {
     case 'pulling':
       wizMarks.stop = now;
       setTimerStage('done');
+      soundFinish();
       break;
     default:
       break;    // 'done' — use Next; another tap must not restart the shot
@@ -1779,6 +1782,7 @@ function skipToPull() {
 function resetTimer() {
   wizMarks = { start: null, pressure: null, pull: null, stop: null };
   setTimerStage('idle');
+  soundForget();
 }
 
 function wizTimedShot() {
@@ -1814,7 +1818,7 @@ function showWizStep(step) {
     }
   }
   if (step === 1) Object.keys(dials).forEach(syncDial);
-  if (step === 2) renderTimerPlan();
+  if (step === 2) { renderTimerPlan(); soundListen(); } else soundFinish();
   updateWizardChrome();
 }
 
@@ -2079,6 +2083,7 @@ function openShotWizard() {
 
 function closeShotWizard() {
   stopTicker();
+  soundClose();
   $('shot-wizard')?.classList.add('hidden');
   syncModalScrollLock();
   releaseWakeLock();
@@ -2112,6 +2117,14 @@ document.addEventListener('visibilitychange', () => {
 on('timer-surface', 'click', () => advanceTimer());
 on('btn-timer-skip', 'click', (e) => { e.stopPropagation(); skipToPull(); });
 on('btn-timer-reset', 'click', (e) => { e.stopPropagation(); resetTimer(); });
+on('sound-on', 'change', (e) => soundToggle(e.target.checked));
+on('btn-sound-teach', 'click', () => soundTeachOpen());
+on('btn-sound-record', 'click', () => soundTeachRecord());
+on('btn-sound-teach-close', 'click', () => soundTeachClose());
+on('btn-sound-compare', 'click', () => soundCompareOpen());
+on('btn-sound-copy', 'click', () => soundCopy());
+on('btn-sound-clear', 'click', () => soundClear());
+on('btn-sound-compare-close', 'click', () => closeDialog('sound-compare-dialog'));
 on('btn-wizard-exit', 'click', () => closeShotWizard());
 on('btn-wiz-back', 'click', () => showWizStep(Math.max(1, wizStep - 1)));
 
@@ -2212,6 +2225,7 @@ async function saveFeedback(worked) {
     if (saved.bean_id) currentBeanId = Number(saved.bean_id);
     currentImageName = null;
 
+    soundKeepShot(wizMarks);
     closeShotWizard();
     // That recommendation has been consumed. Clearing it here is what stops
     // a second shot being logged against the same recommendation_id.
@@ -2782,6 +2796,7 @@ function escapeHtml(value) {
 const DIALOG_DISMISS = {
   'photo-viewer': () => closePhotoViewer(),
   'grind-dialog': () => closeDialog('grind-dialog'),
+  'sound-teach-dialog': () => soundTeachClose(),
   'log-editor-dialog': () => closeRecordEditor(),
   'setup-manager-dialog': () => closeSetupManager(),
   'equipment-manager-dialog': () => closeEquipmentManager(),
@@ -2818,6 +2833,7 @@ async function loadVersion() {
     serverAssetVersion = data.asset_version ?? null;
     engineVersion = data.engine_version ?? null;
     aiEnabled = data.ai_suggestion === true;
+    soundEnabled = data.sound_timer === true;
     if ($('ai-card')) $('ai-card').hidden = !aiEnabled;
 
     if (serverAssetVersion && BUNDLE_VERSION && serverAssetVersion !== BUNDLE_VERSION) {
