@@ -301,6 +301,6 @@ def calibration_protocol(dose_g: float, out_g: float) -> str:
         f"invented. Start where you normally would, pull {dose_g:g} g in to "
         f"{out_g:g} g out, and note the setting, the time and how it tastes: "
         "one measured shot is all I need to solve the next setting properly. "
-        "Adding your grinder's microns per click under Equipment gets you a "
+        "Adding your grinder's microns per click in Settings gets you a "
         "starting number next time."
     )

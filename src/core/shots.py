@@ -187,6 +187,25 @@ def _ai_proposal_since_last_shot(
     return None
 
 
+def _saved_already(
+    db: Any, owner: str, recommendation_id: int | None, **outcome: Any
+) -> DialInLog | None:
+    """This very shot, stored by a save whose answer never reached the phone.
+
+    The app uses each recipe for one shot, so the same outcome on the same
+    recipe is the same shot sent again. Without a recipe, nothing says so.
+    """
+    if recommendation_id is None:
+        return None
+    query = db.query(DialInLog).filter(
+        DialInLog.owner == owner, DialInLog.recommendation_id == recommendation_id
+    )
+    for column, value in outcome.items():
+        query = query.filter(getattr(DialInLog, column).is_not_distinct_from(value))
+    found: DialInLog | None = query.first()
+    return found
+
+
 def save_shot(
     db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest
 ) -> DialInLog:
@@ -195,8 +214,6 @@ def save_shot(
     One transaction: a first shot on a new bag creates the coffee and the shot
     together, or neither.
     """
-    bean = _bean_for_shot(db, owner, body.coffee_data)
-
     # The grind value comes from what the user actually set. It is never
     # recovered by parsing the LLM's prose -- that round-trip is what fed
     # generated numbers back in as if they were measurements.
@@ -204,6 +221,24 @@ def save_shot(
     grind_clicks = parse_grind_clicks(grind_setting)
     # The wizard's timer measures tenths; the column is whole seconds.
     time_s = None if body.time_s is None else round(body.time_s)
+    dose_g = body.dose_g if body.dose_g is not None else get_default_dose_g(db, owner)
+
+    saved = _saved_already(
+        db,
+        owner,
+        body.recommendation_id,
+        grind_setting=grind_setting,
+        dose_g=dose_g,
+        yield_g=body.yield_g,
+        time_s=time_s,
+        taste_axis=body.taste_axis,
+        astringent=body.astringent,
+        rating=body.rating,
+    )
+    if saved is not None:
+        return saved
+
+    bean = _bean_for_shot(db, owner, body.coffee_data)
     image_name = os.path.basename(
         str(body.image_name or body.coffee_data.get("image_name") or "")
     )
@@ -221,9 +256,7 @@ def save_shot(
         setup,
         grind_setting=grind_setting,
         grind_clicks=grind_clicks,
-        dose_g=body.dose_g
-        if body.dose_g is not None
-        else get_default_dose_g(db, owner),
+        dose_g=dose_g,
         # Whatever the user actually measured; anything they left blank
         # stays None rather than being filled with a default.
         yield_g=body.yield_g,

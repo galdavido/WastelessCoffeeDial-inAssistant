@@ -503,7 +503,7 @@ class TestShotRating(FlowTestCase):
 
 
 class TestScanFailures(FlowTestCase):
-    def test_an_unreadable_bag_reports_why(self) -> None:
+    def test_an_unreadable_bag_says_what_to_do(self) -> None:
         self.make_setup()
         from ai.vision import VisionError
 
@@ -515,7 +515,7 @@ class TestScanFailures(FlowTestCase):
                 "/api/analyze", files={"file": ("bag.png", _png(), "image/png")}
             )
         self.assertEqual(response.status_code, 422)
-        self.assertIn("invalid JSON schema", response.json()["detail"])
+        self.assertIn("could not be read", response.json()["detail"])
 
     def test_a_format_that_cannot_be_decoded_is_refused_up_front(self) -> None:
         self.make_setup()

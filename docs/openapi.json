@@ -825,6 +825,7 @@
         "properties": {
           "dose_g": {
             "exclusiveMinimum": 0.0,
+            "maximum": 200.0,
             "title": "Dose G",
             "type": "number"
           }
@@ -855,6 +856,8 @@
           "basket_size_g": {
             "anyOf": [
               {
+                "maximum": 60.0,
+                "minimum": 5.0,
                 "type": "number"
               },
               {
@@ -898,6 +901,8 @@
           "grind_max_clicks": {
             "anyOf": [
               {
+                "maximum": 9999.0,
+                "minimum": -9999.0,
                 "type": "number"
               },
               {
@@ -909,6 +914,8 @@
           "grind_min_clicks": {
             "anyOf": [
               {
+                "maximum": 9999.0,
+                "minimum": -9999.0,
                 "type": "number"
               },
               {
@@ -920,6 +927,8 @@
           "grind_step_clicks": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
+                "maximum": 90.0,
                 "type": "number"
               },
               {
@@ -931,6 +940,8 @@
           "grind_um_per_click": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000.0,
                 "type": "number"
               },
               {
@@ -970,6 +981,8 @@
           "temp_max_c": {
             "anyOf": [
               {
+                "maximum": 110.0,
+                "minimum": 50.0,
                 "type": "number"
               },
               {
@@ -981,6 +994,8 @@
           "temp_min_c": {
             "anyOf": [
               {
+                "maximum": 110.0,
+                "minimum": 50.0,
                 "type": "number"
               },
               {
@@ -1243,6 +1258,7 @@
           "actual_grind": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {
@@ -1276,6 +1292,8 @@
           "brew_temp_c": {
             "anyOf": [
               {
+                "maximum": 150.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1292,6 +1310,8 @@
           "dose_g": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
+                "maximum": 200.0,
                 "type": "number"
               },
               {
@@ -1314,6 +1334,8 @@
           "pause_s": {
             "anyOf": [
               {
+                "maximum": 999.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1325,6 +1347,8 @@
           "preinfusion_s": {
             "anyOf": [
               {
+                "maximum": 999.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1378,6 +1402,8 @@
           "time_s": {
             "anyOf": [
               {
+                "maximum": 3600.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1389,6 +1415,8 @@
           "yield_g": {
             "anyOf": [
               {
+                "maximum": 2000.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -2250,6 +2278,8 @@
           "dose_g": {
             "anyOf": [
               {
+                "maximum": 200.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -2261,6 +2291,7 @@
           "grind_setting": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {
@@ -2283,6 +2314,7 @@
           "tasting_notes": {
             "anyOf": [
               {
+                "maxLength": 4000,
                 "type": "string"
               },
               {
@@ -2294,6 +2326,8 @@
           "time_s": {
             "anyOf": [
               {
+                "maximum": 3600.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -2305,6 +2339,8 @@
           "yield_g": {
             "anyOf": [
               {
+                "maximum": 2000.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -2695,6 +2731,7 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
+                "maximum": 200.0,
                 "type": "number"
               },
               {

@@ -219,6 +219,15 @@ The commands are in README's "Tests and checks".
 - **A bag photo has an owner in every mode** (`uploads`, migration 0015).
   `/api/log-images/` answers 404 to anyone else, and a shot can only attach
   the caller's own photo.
+- **The kept photo is a cleaned, smaller copy** (`pictures.clean_jpeg`), never
+  the uploaded file, which says where it was taken. `app.js` shrinks big photos
+  before sending them.
+- **A shot sent twice is stored once** (`shots._saved_already`): the same outcome
+  on the same `recommendation_id` is a save whose answer was lost. The app must
+  keep using each recipe for one shot only.
+- **`benchTurn` in `app.js` goes up when another coffee is opened.** Anything that
+  awaits and then writes to the bench compares it first, or a slow scan lands
+  under somebody's running shot.
 - **In `app.js`, call the API through `apiFetch`, not `fetch`**: it is what
   asks to sign in again when a session has ended, then repeats the request. A
   test enforces it.
