@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import io
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
-from _db import DatabaseTestCase
+from _db import DatabaseTestCase, Seeded
 from ai.rationale import render_template
 
 _COFFEE = {
@@ -92,18 +93,11 @@ class FlowTestCase(DatabaseTestCase):
                 },
             )
         )["equipment"]
-        setup = self.ok(
-            api.post(
-                "/api/setups",
-                json={
-                    "name": "Bench",
-                    "grinder_id": grinder["id"],
-                    "machine_id": machine["id"],
-                },
-            )
-        )["setup"]
-        self.ok(api.put("/api/setups/active", json={"setup_id": setup["id"]}))
-        return setup
+        return self.choose(grinder, machine, api)
+
+    def choose(self, grinder: Any, machine: Any, api: Any = None) -> dict[str, Any]:
+        body = {"grinder_id": grinder["id"], "machine_id": machine["id"]}
+        return self.ok((api or self.api).put("/api/gear", json=body))
 
     def scan(self, api: Any = None) -> dict[str, Any]:
         api = api or self.api
@@ -376,6 +370,7 @@ class TestScanAndPull(FlowTestCase):
 
         # Another user's coffee is not theirs to inspect.
         other = self.another_user()
+        self.make_setup(other)
         self.assertEqual(other.get(f"/api/fit?bean_id={bean_id}").status_code, 404)
 
     def test_channeling_that_keeps_coming_back_suggests_less_coffee(self) -> None:
@@ -508,6 +503,7 @@ class TestShotRating(FlowTestCase):
 
 class TestScanFailures(FlowTestCase):
     def test_an_unreadable_bag_reports_why(self) -> None:
+        self.make_setup()
         from ai.vision import VisionError
 
         def fail(_image: bytes) -> dict[str, Any]:
@@ -521,6 +517,7 @@ class TestScanFailures(FlowTestCase):
         self.assertIn("invalid JSON schema", response.json()["detail"])
 
     def test_a_format_that_cannot_be_decoded_is_refused_up_front(self) -> None:
+        self.make_setup()
         response = self.api.post(
             "/api/analyze", files={"file": ("bag.heic", b"....", "image/heic")}
         )
@@ -528,6 +525,7 @@ class TestScanFailures(FlowTestCase):
         self.assertIn("JPEG, PNG or WebP", response.json()["detail"])
 
     def test_an_oversized_upload_is_refused(self) -> None:
+        self.make_setup()
         from core.routes.recipe import MAX_UPLOAD_BYTES
 
         big = b"\xff" * (MAX_UPLOAD_BYTES + 10)
@@ -624,6 +622,7 @@ class TestLibrary(FlowTestCase):
         bean_id = self.only_coffee()["bean_id"]
 
         stranger = self.another_user()
+        self.make_setup(stranger)
         self.assertEqual(self.ok(stranger.get("/api/logs"))["entries"], [])
         self.assertEqual(stranger.get(f"/api/beans/{bean_id}/shots").status_code, 404)
         self.assertEqual(
@@ -634,32 +633,158 @@ class TestLibrary(FlowTestCase):
         self.assertEqual(len(self.ok(self.api.get("/api/logs"))["entries"]), 1)
 
 
-class TestSetupsAndSettings(FlowTestCase):
-    def test_a_new_user_gets_a_default_setup(self) -> None:
-        body = self.ok(self.api.get("/api/setups"))
-        self.assertEqual(len(body["setups"]), 1)
-        self.assertEqual(body["active_setup_id"], body["setups"][0]["id"])
-
-    def test_setups_can_be_switched_and_the_last_one_is_kept(self) -> None:
-        default = self.ok(self.api.get("/api/setups"))["setups"][0]
-        mine = self.make_setup()
-        self.assertEqual(
-            self.ok(self.api.get("/api/setups"))["active_setup_id"], mine["id"]
-        )
-
-        self.ok(self.api.delete(f"/api/setups/{mine['id']}"))
-        body = self.ok(self.api.get("/api/setups"))
-        self.assertEqual(body["active_setup_id"], default["id"])
-        self.assertEqual(
-            self.api.delete(f"/api/setups/{default['id']}").status_code, 400
-        )
-
+class TestSettings(FlowTestCase):
     def test_the_default_dose_is_per_user(self) -> None:
         self.ok(self.api.put("/api/settings/dose", json={"dose_g": 17.5}))
         self.assertEqual(self.ok(self.api.get("/api/settings"))["dose_g"], 17.5)
         self.assertEqual(
             self.ok(self.another_user().get("/api/settings"))["dose_g"], 16.0
         )
+
+
+class TestGear(FlowTestCase):
+    """One current grinder and one current machine; their history is a pair's."""
+
+    def _pairs(self, owner: str | None = None) -> list[Any]:
+        from database.database import SessionLocal
+        from database.models import BrewSetup
+
+        with SessionLocal() as db:
+            return (
+                db.query(BrewSetup)
+                .filter(BrewSetup.owner == (owner or self.api.owner))
+                .order_by(BrewSetup.id)
+                .all()
+            )
+
+    def _add(self, kind: str, model: str, api: Any = None) -> dict[str, Any]:
+        return self.ok(
+            (api or self.api).post(
+                "/api/equipment/library",
+                json={"type": kind, "brand": "Test", "model": model},
+            )
+        )["equipment"]
+
+    def _delete(self, item: dict[str, Any]) -> Any:
+        return self.api.delete(f"/api/equipment/library/{item['id']}")
+
+    def test_a_new_user_has_no_gear_and_no_recipe(self) -> None:
+        gear = self.ok(self.api.get("/api/gear"))
+        self.assertIsNone(gear["grinder"])
+        self.assertIsNone(gear["machine"])
+        refused = self.api.post(
+            "/api/recommendation", json={"coffee_data": {"name": "Kochere"}}
+        )
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(
+            refused.json()["detail"], "Choose your grinder and machine first"
+        )
+        self.assertEqual(self._pairs(), [])
+
+    def test_the_choice_is_remembered(self) -> None:
+        chosen = self.make_setup()
+        self.assertEqual(self.ok(self.api.get("/api/gear")), chosen)
+        self.assertEqual(chosen["grinder"]["model"], "Hand grinder")
+        self.assertTrue(chosen["grinder"]["editable"])
+
+    def test_switching_back_brings_the_history_back(self) -> None:
+        first = self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        self.choose(self._add("grinder", "Other"), first["machine"])
+        self.choose(first["grinder"], first["machine"])
+
+        bean_id = self.only_coffee()["bean_id"]
+        fit = self.ok(self.api.get(f"/api/fit?bean_id={bean_id}"))
+        self.assertEqual(len(fit["shots"]), 1)
+        self.assertEqual(len(self._pairs()), 2)
+
+    def test_the_pair_with_the_most_shots_wins(self) -> None:
+        """Someone with two setups of the same gear keeps the one they brew on."""
+        from core.setups import choose_gear
+        from database.database import SessionLocal
+        from database.models import BrewSetup, Equipment
+
+        seeded = Seeded()
+        with SessionLocal() as db:
+            newer = BrewSetup(
+                owner=seeded.owner,
+                name="Second",
+                grinder_id=seeded.grinder_id,
+                machine_id=seeded.machine_id,
+            )
+            db.add(newer)
+            db.commit()
+            newer_id = newer.id
+        seeded.add_shot(setup_id=newer_id)
+        with SessionLocal() as db:
+            grinder = db.get_one(Equipment, seeded.grinder_id)
+            machine = db.get_one(Equipment, seeded.machine_id)
+            self.assertEqual(
+                choose_gear(db, seeded.owner, grinder, machine).id, newer_id
+            )
+
+    def test_choosing_twice_at_once_makes_one_pair(self) -> None:
+        grinder, machine = (
+            self._add("grinder", "G"),
+            self._add("espresso_machine", "M"),
+        )
+        with ThreadPoolExecutor(4) as pool:
+            for choice in [
+                pool.submit(self.choose, grinder, machine) for _ in range(4)
+            ]:
+                choice.result()
+        self.assertEqual(len(self._pairs()), 1)
+
+    def test_gear_must_be_of_the_right_type(self) -> None:
+        grinder = self._add("grinder", "G")
+        body = {"grinder_id": grinder["id"], "machine_id": grinder["id"]}
+        self.assertEqual(self.api.put("/api/gear", json=body).status_code, 400)
+
+    def test_unused_gear_can_be_deleted_after_switching_away(self) -> None:
+        old = self.make_setup()
+        self.scan()  # a recipe for a bag nobody brewed is not history
+        refused = self._delete(old["grinder"])
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("choose another", refused.json()["detail"].lower())
+
+        self.choose(self._add("grinder", "Other"), old["machine"])
+        self.ok(self._delete(old["grinder"]))
+        self.assertEqual(len(self._pairs()), 1)
+
+    def test_gear_with_shots_is_kept(self) -> None:
+        old = self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        self.choose(self._add("grinder", "Other"), old["machine"])
+        refused = self._delete(old["grinder"])
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("shots", refused.json()["detail"])
+
+    def test_gear_somebody_else_brews_with_is_kept(self) -> None:
+        mine = self._add("grinder", "Lent")
+        friend = self.another_user()
+        self.choose(mine, self._add("espresso_machine", "M", friend), friend)
+        refused = self._delete(mine)
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("someone else", refused.json()["detail"].lower())
+        self.assertEqual(len(self._pairs(friend.owner)), 1)
+
+    def test_a_fresh_database_knows_what_a_k6_can_do(self) -> None:
+        """Nobody can edit the shared entry, so a blank would stay blank."""
+        from core import db_bootstrap
+
+        session = MagicMock()
+        session.query.return_value.first.return_value = None
+        with patch.object(db_bootstrap, "SessionLocal", return_value=session):
+            db_bootstrap.seed_baseline_equipment()
+        rows = {row.model: row for row in session.add_all.call_args.args[0]}
+        k6 = rows["K6"]
+        self.assertEqual((k6.grind_min_clicks, k6.grind_step_clicks), (0, 1))
+        self.assertEqual(k6.grind_um_per_click, 16)
+        self.assertEqual(k6.finer_direction, "lower_is_finer")
+
+    def test_the_old_setup_routes_are_gone(self) -> None:
+        for path in ("/api/setups", "/api/equipment"):
+            self.assertEqual(self.api.get(path).status_code, 404, path)
 
 
 class TestEquipmentOwnership(FlowTestCase):
@@ -705,43 +830,27 @@ class TestEquipmentOwnership(FlowTestCase):
         self.assertEqual(
             stranger.delete(f"/api/equipment/library/{item['id']}").status_code, 403
         )
-        # ...but they can still build a setup on it.
+        # ...but they can still brew with it.
         machine = self.ok(
             stranger.post(
                 "/api/equipment/library",
                 json={"type": "espresso_machine", "brand": "Their", "model": "M"},
             )
         )["equipment"]
-        self.ok(
-            stranger.post(
-                "/api/setups",
-                json={
-                    "name": "Theirs",
-                    "grinder_id": item["id"],
-                    "machine_id": machine["id"],
-                },
-            )
-        )
+        self.choose(item, machine, stranger)
 
-    def test_shared_entries_are_read_only_and_back_every_default_setup(self) -> None:
-        default = self.ok(self.api.get("/api/setups"))["setups"][0]
-        grinder = default["grinder"]
-        self.assertTrue(grinder["shared"])
+    def test_shared_entries_are_read_only(self) -> None:
+        from database.database import SessionLocal
+        from database.models import Equipment
+
+        with SessionLocal() as db:
+            db.add(Equipment(type="grinder", brand="Shared", model="G"))
+            db.commit()
+        library = self.ok(self.api.get("/api/equipment/library"))
+        grinder = next(item for item in library["grinders"] if item["shared"])
         self.assertEqual(self._edit(self.api, grinder).status_code, 403)
         self.assertEqual(
             self.api.delete(f"/api/equipment/library/{grinder['id']}").status_code, 403
-        )
-        # A second user's default setup reuses the shared entry, not a copy.
-        theirs = self.ok(self.another_user().get("/api/setups"))["setups"][0]
-        self.assertEqual(theirs["grinder"]["id"], grinder["id"])
-
-    def test_setup_machine_must_be_espresso_machine(self) -> None:
-        setup = self.make_setup()
-        grinder_id = setup["grinder"]["id"]
-        body = {"name": "Odd", "grinder_id": grinder_id, "machine_id": grinder_id}
-        self.assertEqual(self.api.post("/api/setups", json=body).status_code, 400)
-        self.assertEqual(
-            self.api.put(f"/api/setups/{setup['id']}", json=body).status_code, 400
         )
 
     def test_equipment_type_is_grinder_or_espresso_machine(self) -> None:
@@ -962,17 +1071,7 @@ class TestShotHistory(FlowTestCase):
                 json={"type": "espresso_machine", "brand": "Test", "model": "M"},
             )
         )["equipment"]
-        setup = self.ok(
-            self.api.post(
-                "/api/setups",
-                json={
-                    "name": "Reverse",
-                    "grinder_id": grinder["id"],
-                    "machine_id": machine["id"],
-                },
-            )
-        )["setup"]
-        self.ok(self.api.put("/api/setups/active", json={"setup_id": setup["id"]}))
+        self.choose(grinder, machine)
 
         scan = self.scan()
         self.log_shot(scan["coffee_data"], actual_grind="20")
@@ -1003,17 +1102,7 @@ class TestFirstShotWithoutADial(FlowTestCase):
                 json={"type": "espresso_machine", "brand": "Bare", "model": "M"},
             )
         )["equipment"]
-        setup = self.ok(
-            self.api.post(
-                "/api/setups",
-                json={
-                    "name": "Bare",
-                    "grinder_id": grinder["id"],
-                    "machine_id": machine["id"],
-                },
-            )
-        )["setup"]
-        self.ok(self.api.put("/api/setups/active", json={"setup_id": setup["id"]}))
+        self.choose(grinder, machine)
 
     def test_an_unmeasured_grinder_gets_instructions_not_a_number(self) -> None:
         """Even with a known range: its middle is far too coarse for espresso."""
@@ -1058,16 +1147,8 @@ class TestLegacyClients(FlowTestCase):
         self.assertEqual(self.only_coffee()["logs_count"], 1)
 
     def test_stale_client_fields_are_ignored(self) -> None:
-        """A cached PWA may still send a brew method or water in."""
-        setup = self.make_setup()
-        body = {
-            "name": "Old",
-            "grinder_id": setup["grinder"]["id"],
-            "machine_id": setup["machine"]["id"],
-            "method": "moka",
-        }
-        saved = self.ok(self.api.post("/api/setups", json=body))["setup"]
-        self.assertNotIn("method", saved)
+        """A cached PWA may still send water in."""
+        self.make_setup()
         scan = self.scan()
         self.log_shot(scan["coffee_data"], water_g=250.0)
         self.assertEqual(self.only_coffee()["logs_count"], 1)
@@ -1101,26 +1182,6 @@ class TestRestructuredRoutes(FlowTestCase):
             {"name", "varietal", "preferred_dose_g", "dose_from_roast"},
         )
         self.assertEqual(body["coffee_data"]["varietal"], "Heirloom")
-
-    def test_reading_the_setups_writes_nothing_after_the_first_visit(self) -> None:
-        from database.database import SessionLocal
-        from database.models import AppSetting
-
-        first = self.ok(self.api.get("/api/setups"))
-        self.ok(self.api.get("/api/setups"))
-        with SessionLocal() as db:
-            rows = db.query(AppSetting).filter(AppSetting.owner == self.api.owner).all()
-        self.assertEqual(rows, [], "no active_setup_id is persisted just by reading")
-        self.assertEqual(len(first["setups"]), 1)
-
-    def test_a_setup_with_shots_is_kept_with_a_reason(self) -> None:
-        self.ok(self.api.get("/api/setups"))  # the default setup, so two exist
-        self.make_setup()
-        self.log_shot(self.scan()["coffee_data"])
-        used = self.ok(self.api.get("/api/setups"))["active_setup_id"]
-        response = self.api.delete(f"/api/setups/{used}")
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("shots logged", response.json()["detail"])
 
     def test_an_unknown_equipment_type_is_refused_by_the_schema(self) -> None:
         response = self.api.post(

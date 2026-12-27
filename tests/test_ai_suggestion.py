@@ -117,6 +117,7 @@ class TestTheRoute(FlowTestCase):
         return next(e["bean_id"] for e in entries if e["bean_name"] == name)
 
     def test_it_is_absent_unless_switched_on(self) -> None:
+        self.make_setup()
         with patch.dict(os.environ, {"WCDA_AI_SUGGESTION": ""}):
             self.assertFalse(self.ok(self.api.get("/api/version"))["ai_suggestion"])
             response = self.api.post("/api/ai-suggestion", json={"bean_id": 1})
@@ -253,12 +254,6 @@ class TestTheRoute(FlowTestCase):
         self.make_setup()
         bean_id = self._coffee("Kochere", "Light", "20")
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
-
-    def test_a_setup_that_only_scanned_a_bag_can_be_deleted(self) -> None:
-        self.make_setup()
-        setup = self.make_setup()
-        self.scan()
-        self.ok(self.api.delete(f"/api/setups/{setup['id']}"))
 
     def test_no_usable_answer_is_a_503_and_stores_nothing(self) -> None:
         self.make_setup()

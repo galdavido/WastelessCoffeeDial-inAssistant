@@ -203,15 +203,6 @@ class TestWebAppWiring(unittest.TestCase):
         values = resolve_log_values(LogDetailsInput(time_s=27.6), _Db(), "owner")
         self.assertEqual(values["time_s"], 28)
 
-    def test_setups_active_route_is_not_shadowed(self) -> None:
-        # PUT /api/setups/active must reach select_setup, not be captured by
-        # /api/setups/{setup_id} (which would parse "active" as an int).
-        response = client.put("/api/setups/active", json={})
-        self.assertEqual(response.status_code, 422)
-        # Shadowed, the complaint would be about the *path* ("active" is not
-        # an int); reaching select_setup, it is the missing body field.
-        self.assertEqual(response.json()["detail"][0]["loc"], ["body", "setup_id"])
-
 
 class TestRequestIdentity(unittest.TestCase):
     """core.auth: which owner a request's data is scoped to.

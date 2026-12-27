@@ -22,8 +22,8 @@ from core.api_schemas import (
     CoffeeEntryOut,
     EquipmentOut,
     FitOut,
+    GearOut,
     RecommendationOut,
-    SetupOut,
 )
 from core.brewing import (
     DoseReduction,
@@ -36,7 +36,7 @@ from core.brewing import (
 from core.calibration import fit_setup
 from core.engine import EngineResult, serialize_fit, serialize_result
 from core.retrieval import shots_for_bean
-from core.setups import serialize_equipment, serialize_setup
+from core.setups import serialize_equipment, serialize_gear
 from database.models import BrewSetup, Equipment
 
 K6 = GrinderCaps(
@@ -106,7 +106,8 @@ class TestGearSerializersMatchTheirModels(unittest.TestCase):
         setup = BrewSetup(id=5, owner="me", name="Home")
         setup.grinder = _grinder()
         setup.machine = _machine()
-        SetupOut.model_validate(serialize_setup(setup))
+        GearOut.model_validate(serialize_gear(setup, "me"))
+        GearOut.model_validate(serialize_gear(None, "me"))
 
 
 class TestTheModelsAreStrict(unittest.TestCase):

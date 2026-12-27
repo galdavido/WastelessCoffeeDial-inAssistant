@@ -82,14 +82,9 @@ class DoseUpdate(BaseModel):
     dose_g: PositiveGrams
 
 
-class SetupInput(BaseModel):
-    name: Name
+class GearInput(BaseModel):
     grinder_id: int
     machine_id: int
-
-
-class SetupSelectInput(BaseModel):
-    setup_id: int
 
 
 class EquipmentInput(BaseModel):

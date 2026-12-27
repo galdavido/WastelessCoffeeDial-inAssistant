@@ -344,21 +344,11 @@ class EquipmentOut(_Strict):
     spec_source: str | None
 
 
-class SetupOut(_Strict):
-    id: int
-    name: str
-    grinder: EquipmentOut
-    machine: EquipmentOut
+class GearOut(_Strict):
+    """What the user brews with; null until they have chosen."""
 
-
-class EquipmentNameOut(_Strict):
-    brand: str
-    model: str
-
-
-class ActiveEquipmentOut(_Strict):
-    grinder: EquipmentNameOut
-    machine: EquipmentNameOut
+    grinder: EquipmentOut | None
+    machine: EquipmentOut | None
 
 
 class EquipmentLibraryOut(_Strict):
@@ -369,21 +359,6 @@ class EquipmentLibraryOut(_Strict):
 class EquipmentSavedOut(_Strict):
     status: str
     equipment: EquipmentOut
-
-
-class SetupsOut(_Strict):
-    active_setup_id: int
-    setups: list[SetupOut]
-
-
-class SetupSavedOut(_Strict):
-    status: str
-    setup: SetupOut
-
-
-class SetupSelectedOut(_Strict):
-    status: str
-    setup_id: int
 
 
 class DoseOut(_Strict):

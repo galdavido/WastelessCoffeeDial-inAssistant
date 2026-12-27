@@ -16,6 +16,8 @@ from alembic.config import Config
 from database.database import SessionLocal
 from database.models import Equipment
 
+from .brewing import value_of
+
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -63,7 +65,17 @@ def seed_baseline_equipment() -> None:
         db.add_all(
             [
                 Equipment(type="espresso_machine", brand="AVX", model="Hero Plus 2024"),
-                Equipment(type="grinder", brand="Kingrinder", model="K6"),
+                # Nobody can edit a shared entry, so what is known about it goes
+                # in here. See docs/science.md#k6-caps.
+                Equipment(
+                    type="grinder",
+                    brand="Kingrinder",
+                    model="K6",
+                    grind_min_clicks=0,
+                    grind_step_clicks=1,
+                    grind_um_per_click=value_of("k6_um_per_click"),
+                    finer_direction="lower_is_finer",
+                ),
             ]
         )
         db.commit()

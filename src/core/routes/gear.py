@@ -1,4 +1,4 @@
-"""Equipment, setups (a grinder paired with a brewer), and settings."""
+"""The grinder and machine a user brews with, the equipment library, settings."""
 
 from __future__ import annotations
 
@@ -11,34 +11,31 @@ from sqlalchemy.orm import Session
 from database.models import BrewSetup, DialInLog, Equipment, Recommendation
 
 from ..api_schemas import (
-    ActiveEquipmentOut,
     DoseOut,
     DoseSavedOut,
     EquipmentLibraryOut,
     EquipmentSavedOut,
-    SetupSavedOut,
-    SetupSelectedOut,
-    SetupsOut,
+    GearOut,
     StatusOut,
 )
 from ..auth import get_owner
 from ..db_session import get_db
 from ..parsing import as_non_empty_text
 from ..setups import (
+    choose_gear,
+    get_active_setup,
     get_default_dose_g,
     serialize_equipment,
-    serialize_setup,
+    serialize_gear,
     set_default_dose_g,
-    set_setting,
     visible_equipment,
 )
 from ..web_schemas import (
     DoseUpdate,
     EquipmentInput,
-    SetupInput,
-    SetupSelectInput,
+    GearInput,
 )
-from .common import active_setup, server_error
+from .common import server_error
 
 router = APIRouter()
 
@@ -75,7 +72,7 @@ def _apply_equipment_fields(item: Equipment, body: EquipmentInput) -> None:
 def _editable_equipment(db: Session, equipment_id: int, owner: str) -> Equipment:
     """An equipment row this user may change, or the reason they may not.
 
-    Everyone can pick any entry for a setup, but an entry's capability data
+    Everyone can brew with any entry, but an entry's capability data
     bounds every recommendation made on it -- so only whoever added it may
     change it, and the shared baseline entries (no owner) are read-only.
     """
@@ -111,8 +108,8 @@ def _in_use(
     return False
 
 
-def _setup_equipment(
-    db: Session, body: SetupInput, owner: str
+def _chosen_equipment(
+    db: Session, body: GearInput, owner: str
 ) -> tuple[Equipment, Equipment]:
     grinder = (
         visible_equipment(db, owner)
@@ -129,27 +126,71 @@ def _setup_equipment(
     return grinder, machine
 
 
-def _owned_setup(db: Session, setup_id: int, owner: str) -> BrewSetup:
-    setup = (
-        db.query(BrewSetup)
-        .filter(BrewSetup.id == setup_id, BrewSetup.owner == owner)
-        .first()
+def _drop_unbrewed_pairs(db: Session, equipment_id: int, owner: str) -> None:
+    """Remove the user's own pairs with this entry, or say why it has to stay.
+
+    Shots and recommendations keep their pair: it is what makes a click number
+    mean anything, and calibration reads shots by it. A recipe for a scanned bag
+    that was never brewed is not history. The caller commits.
+    """
+    uses = or_(
+        BrewSetup.grinder_id == equipment_id, BrewSetup.machine_id == equipment_id
     )
-    if setup is None:
-        raise HTTPException(status_code=404, detail="Setup not found")
-    return setup
+    pairs = [
+        pair_id
+        for (pair_id,) in db.query(BrewSetup.id).filter(uses, BrewSetup.owner == owner)
+    ]
+    active = get_active_setup(db, owner)
+    if active is not None and active.id in pairs:
+        raise HTTPException(
+            status_code=400, detail="You brew with this now. Choose another first."
+        )
+    for used in (
+        db.query(DialInLog.id).filter(DialInLog.setup_id.in_(pairs)),
+        db.query(Recommendation.id).filter(
+            Recommendation.setup_id.in_(pairs), Recommendation.bean_id.isnot(None)
+        ),
+    ):
+        if used.first() is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="You have shots logged with this, so it can't be deleted "
+                "-- they are what its recommendations are learned from.",
+            )
+    db.query(Recommendation).filter(Recommendation.setup_id.in_(pairs)).delete(
+        synchronize_session=False
+    )
+    db.query(BrewSetup).filter(BrewSetup.id.in_(pairs)).delete(
+        synchronize_session=False
+    )
+
+
+# --- what the user brews with -------------------------------------------------
+
+
+@router.get("/api/gear", response_model=GearOut)
+def get_gear(
+    db: Session = Depends(get_db), owner: str = Depends(get_owner)
+) -> dict[str, Any]:
+    """The current grinder and machine; null for a user who has not chosen."""
+    return serialize_gear(get_active_setup(db, owner), owner)
+
+
+@router.put("/api/gear", response_model=GearOut)
+def set_gear(
+    body: GearInput,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> dict[str, Any]:
+    grinder, machine = _chosen_equipment(db, body, owner)
+    try:
+        return serialize_gear(choose_gear(db, owner, grinder, machine), owner)
+    except Exception as exc:
+        db.rollback()
+        raise server_error(exc, "save your gear") from exc
 
 
 # --- equipment ---------------------------------------------------------------
-
-
-@router.get("/api/equipment", response_model=ActiveEquipmentOut)
-def get_active_equipment(setup: BrewSetup = Depends(active_setup)) -> dict[str, Any]:
-    """The grinder and brewer of the active setup, by name."""
-    return {
-        "grinder": {"brand": setup.grinder.brand, "model": setup.grinder.model},
-        "machine": {"brand": setup.machine.brand, "model": setup.machine.model},
-    }
 
 
 @router.get("/api/equipment/library", response_model=EquipmentLibraryOut)
@@ -227,141 +268,20 @@ def delete_equipment(
     owner: str = Depends(get_owner),
 ) -> dict[str, str]:
     item = _editable_equipment(db, equipment_id, owner)
-    if _in_use(db, equipment_id, as_grinder=True, as_brewer=True):
-        raise HTTPException(
-            status_code=400,
-            detail="Equipment is in use by setups/logs and cannot be deleted",
-        )
     try:
+        _drop_unbrewed_pairs(db, equipment_id, owner)
+        if _in_use(db, equipment_id, as_grinder=True, as_brewer=True):
+            raise HTTPException(
+                status_code=400, detail="Someone else brews with this. It has to stay."
+            )
         db.delete(item)
         db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as exc:
         db.rollback()
         raise server_error(exc, "delete equipment") from exc
-    return {"status": "deleted"}
-
-
-# --- setups ------------------------------------------------------------------
-
-
-@router.get("/api/setups", response_model=SetupsOut)
-def get_setups(
-    db: Session = Depends(get_db),
-    owner: str = Depends(get_owner),
-    active: BrewSetup = Depends(active_setup),
-) -> dict[str, Any]:
-    setups = (
-        db.query(BrewSetup)
-        .filter(BrewSetup.owner == owner)
-        .order_by(BrewSetup.name.asc(), BrewSetup.id.asc())
-        .all()
-    )
-    return {
-        "active_setup_id": active.id,
-        "setups": [serialize_setup(item) for item in setups],
-    }
-
-
-@router.post("/api/setups", response_model=SetupSavedOut)
-def create_setup(
-    body: SetupInput,
-    db: Session = Depends(get_db),
-    owner: str = Depends(get_owner),
-) -> dict[str, Any]:
-    grinder, machine = _setup_equipment(db, body, owner)
-    try:
-        setup = BrewSetup(
-            owner=owner,
-            name=as_non_empty_text(body.name),
-            grinder_id=grinder.id,
-            machine_id=machine.id,
-        )
-        db.add(setup)
-        db.commit()
-        db.refresh(setup)
-    except Exception as exc:
-        db.rollback()
-        raise server_error(exc, "create setup") from exc
-    return {"status": "created", "setup": serialize_setup(setup)}
-
-
-# Declared before "/api/setups/{setup_id}": FastAPI matches in definition
-# order, so otherwise the literal "active" is parsed as a setup id.
-@router.put("/api/setups/active", response_model=SetupSelectedOut)
-def select_setup(
-    body: SetupSelectInput,
-    db: Session = Depends(get_db),
-    owner: str = Depends(get_owner),
-) -> dict[str, Any]:
-    setup = _owned_setup(db, body.setup_id, owner)
-    set_setting(db, owner, "active_setup_id", str(setup.id))
-    return {"status": "selected", "setup_id": setup.id}
-
-
-@router.put("/api/setups/{setup_id}", response_model=SetupSavedOut)
-def update_setup(
-    setup_id: int,
-    body: SetupInput,
-    db: Session = Depends(get_db),
-    owner: str = Depends(get_owner),
-) -> dict[str, Any]:
-    setup = _owned_setup(db, setup_id, owner)
-    grinder, machine = _setup_equipment(db, body, owner)
-    try:
-        setup.name = as_non_empty_text(body.name)
-        setup.grinder_id = grinder.id
-        setup.machine_id = machine.id
-        db.commit()
-        db.refresh(setup)
-    except Exception as exc:
-        db.rollback()
-        raise server_error(exc, "update setup") from exc
-    return {"status": "updated", "setup": serialize_setup(setup)}
-
-
-@router.delete("/api/setups/{setup_id}", response_model=StatusOut)
-def delete_setup(
-    setup_id: int,
-    db: Session = Depends(get_db),
-    owner: str = Depends(get_owner),
-) -> dict[str, str]:
-    setup = _owned_setup(db, setup_id, owner)
-    if db.query(BrewSetup).filter(BrewSetup.owner == owner).count() <= 1:
-        raise HTTPException(status_code=400, detail="At least one setup must remain")
-    # Shots and recommendations keep their setup: it is what makes a click
-    # number mean anything, and calibration reads shots by setup. So a setup
-    # with history stays, rather than failing on the foreign key with a 500.
-    # A recipe for a scanned bag that was never brewed is not history.
-    never_brewed = db.query(Recommendation).filter(
-        Recommendation.setup_id == setup_id, Recommendation.bean_id.is_(None)
-    )
-    for query in (
-        db.query(DialInLog.id).filter(DialInLog.setup_id == setup_id),
-        db.query(Recommendation.id).filter(
-            Recommendation.setup_id == setup_id, Recommendation.bean_id.isnot(None)
-        ),
-    ):
-        if query.first() is not None:
-            raise HTTPException(
-                status_code=400,
-                detail="This setup has shots logged on it, so it can't be "
-                "deleted -- they are what its recommendations are learned from.",
-            )
-    try:
-        never_brewed.delete(synchronize_session=False)
-        db.delete(setup)
-        db.commit()
-        next_setup = (
-            db.query(BrewSetup)
-            .filter(BrewSetup.owner == owner)
-            .order_by(BrewSetup.id.asc())
-            .first()
-        )
-        if next_setup:
-            set_setting(db, owner, "active_setup_id", str(next_setup.id))
-    except Exception as exc:
-        db.rollback()
-        raise server_error(exc, "delete setup") from exc
     return {"status": "deleted"}
 
 

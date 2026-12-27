@@ -345,6 +345,7 @@ class TestIsolation(FlowTestCase, AccountsTestCase):
         shot still open on the other."""
         old_tab = self.ok(self.sign_in().get("/api/whoami"))["owner"]
         browser = self.sign_in()
+        self.make_setup(browser)
         shot = {"coffee_data": dict(_COFFEE), "actual_grind": "20"}
         refused = browser.post(
             "/api/feedback", json=shot, headers={"X-WCDA-Account": old_tab}
@@ -360,6 +361,7 @@ class TestIsolation(FlowTestCase, AccountsTestCase):
     def test_a_second_account_reaches_nothing_of_the_first(self) -> None:
         mine, theirs = self.sign_in(), self.sign_in()
         setup = self.make_setup(mine)
+        self.make_setup(theirs)
         scan = self.scan(mine)
         self.ok(
             mine.post(
@@ -378,8 +380,6 @@ class TestIsolation(FlowTestCase, AccountsTestCase):
             ("GET", photo, None),
             ("GET", f"/api/beans/{bean}/shots", None),
             ("DELETE", f"/api/logs/{bean}", None),
-            ("DELETE", f"/api/setups/{setup['id']}", None),
-            ("PUT", "/api/setups/active", {"setup_id": setup["id"]}),
             ("PUT", f"/api/equipment/library/{grinder}", gear),
             ("DELETE", f"/api/equipment/library/{grinder}", None),
         ):
@@ -389,10 +389,9 @@ class TestIsolation(FlowTestCase, AccountsTestCase):
 
         self.assertIn(grinder, self.grinder_ids(mine))
         self.assertNotIn(grinder, self.grinder_ids(theirs))
-        borrowed = theirs.post(
-            "/api/setups",
+        borrowed = theirs.put(
+            "/api/gear",
             json={
-                "name": "Borrowed",
                 "grinder_id": grinder,
                 "machine_id": setup["machine"]["id"],
             },

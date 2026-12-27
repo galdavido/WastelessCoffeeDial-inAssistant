@@ -23,7 +23,12 @@ def active_setup(
     db: Session = Depends(get_db), owner: str = Depends(get_owner)
 ) -> BrewSetup:
     """The request's active setup, looked up once however many things need it."""
-    return get_active_setup(db, owner)
+    setup = get_active_setup(db, owner)
+    if setup is None:
+        raise HTTPException(
+            status_code=409, detail="Choose your grinder and machine first"
+        )
+    return setup
 
 
 def server_error(exc: Exception, action: str) -> HTTPException:
