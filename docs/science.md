@@ -808,6 +808,20 @@ separately.
 
 Every number here is a judgment call, not a literature value.
 
+**What it buys, in simulation** (`tests/_taste_sim.py`, 1500 coffees of 20 shots,
+2026-12-27). `σ` is how far a reported taste and rating stray from the truth; a
+wrong move leaves a recipe that truly tastes balanced for a worse one.
+
+| `σ` | Wrong moves per coffee, 1.3.0 → 1.4.0 | Shots before the first good one | Mean true quality |
+|---|---|---|---|
+| 0.4 | 2.2 → 0.8 | 6.9 → 7.6 | 4.18 → 4.25 |
+| 0.8 | 2.7 → 1.5 | 7.3 → 7.9 | 4.03 → 4.07 |
+| 1.2 | 2.7 → 1.5 | 7.6 → 8.3 | 3.98 → 4.02 |
+
+So it holds on to a good recipe far better, finds one about 0.7 shots later, and
+the cups are on average only slightly better. The taster is simulated: this shows
+the rules do what they are meant to, not that the constants fit a real palate.
+
 ---
 
 ## 6. The simulator {#simulator}
