@@ -17,6 +17,7 @@ from database.models import Bean, BrewSetup, DialInLog, Recommendation, as_float
 
 from ..api_schemas import BeanSavedOut, BeanShotsOut, CoffeeListOut, StatusOut
 from ..auth import get_owner
+from ..bean_lookup import note_edit, sources
 from ..beans import latest_photo_log
 from ..brewing import is_finer, normalised_time, target_for, tasted_right
 from ..db_session import get_db
@@ -38,6 +39,12 @@ def _owned_bean(db: Session, bean_id: int, owner: str) -> Bean:
 
 
 def _apply_bean_fields(bean: Bean, body: BeanRecordInput) -> None:
+    before = {
+        "roaster": bean.roaster,
+        "name": bean.name,
+        "process": bean.process,
+        "roast_level": bean.roast_level,
+    }
     bean.roaster = as_non_empty_text(body.roaster)
     bean.name = as_non_empty_text(body.name)
     bean.origin = as_non_empty_text(body.origin)
@@ -49,6 +56,7 @@ def _apply_bean_fields(bean: Bean, body: BeanRecordInput) -> None:
     # Only when sent: a client that predates the field must not wipe it.
     if "roast_date" in body.model_fields_set:
         bean.roast_date = body.roast_date
+    note_edit(bean, before)
 
 
 @router.get("/api/logs", response_model=CoffeeListOut)
@@ -95,6 +103,7 @@ def list_coffees(
                 "process": bean.process,
                 "roast_level": bean.roast_level,
                 "roast_date": bean.roast_date.isoformat() if bean.roast_date else None,
+                "looked_up": sources(bean),
                 "last_brewed_at": latest.created_at.isoformat() if latest else None,
                 "logs_count": len(bean.logs),
                 "latest_log": {
@@ -318,6 +327,9 @@ def delete_coffee(
         # link rather than the shot.
         db.query(DialInLog).filter(DialInLog.recommendation_id.in_(doomed)).update(
             {DialInLog.recommendation_id: None}, synchronize_session=False
+        )
+        db.query(DialInLog).filter(DialInLog.ai_recommendation_id.in_(doomed)).update(
+            {DialInLog.ai_recommendation_id: None}, synchronize_session=False
         )
         db.query(Recommendation).filter(Recommendation.bean_id == bean_id).delete(
             synchronize_session=False

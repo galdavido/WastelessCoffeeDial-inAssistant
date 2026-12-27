@@ -50,6 +50,12 @@ class Bean(Base):
     roast_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     # 1 light .. 5 dark; canonicalises the several spellings of "medium-light".
     roast_level_ord: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # {field: {value, source_url, at[, corrected]}} for what core.bean_lookup
+    # filled in from the web, and when this coffee was last searched for (0014).
+    looked_up: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    looked_up_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Back reference to logs
     logs: Mapped[list[DialInLog]] = relationship(back_populates="bean")
@@ -117,6 +123,10 @@ class Recommendation(Base):
         ForeignKey("brew_setups.id"), nullable=True
     )
     bean_id: Mapped[int | None] = mapped_column(ForeignKey("beans.id"), nullable=True)
+    # 'engine', or 'ai' for the experimental suggestion card (0012).
+    source: Mapped[str] = mapped_column(
+        String, nullable=False, server_default="engine", default="engine"
+    )
     engine_version: Mapped[str] = mapped_column(String)
     grind_clicks: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     dose_g: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
@@ -178,7 +188,12 @@ class DialInLog(Base):
     data_quality: Mapped[str] = mapped_column(
         String, nullable=False, server_default="partial", default="partial"
     )
+    # What was proposed for this shot; what was set is in the columns above.
+    # The engine's recipe, and (0013) the AI's independent proposal.
     recommendation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recommendations.id"), nullable=True
+    )
+    ai_recommendation_id: Mapped[int | None] = mapped_column(
         ForeignKey("recommendations.id"), nullable=True
     )
 

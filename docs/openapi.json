@@ -18,6 +18,118 @@
         "title": "ActiveEquipmentOut",
         "type": "object"
       },
+      "AiSuggestionOut": {
+        "additionalProperties": false,
+        "description": "``POST /api/ai-suggestion``: the model's numbers, never the engine's.",
+        "properties": {
+          "brew_temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brew Temp C"
+          },
+          "confidence": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "dose_g": {
+            "title": "Dose G",
+            "type": "number"
+          },
+          "grind_clicks": {
+            "title": "Grind Clicks",
+            "type": "number"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "recommendation_id": {
+            "title": "Recommendation Id",
+            "type": "integer"
+          },
+          "similar_coffees": {
+            "title": "Similar Coffees",
+            "type": "integer"
+          },
+          "target_time_hi_s": {
+            "title": "Target Time Hi S",
+            "type": "number"
+          },
+          "target_time_lo_s": {
+            "title": "Target Time Lo S",
+            "type": "number"
+          },
+          "what_to_watch": {
+            "title": "What To Watch",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          },
+          "yield_g": {
+            "title": "Yield G",
+            "type": "number"
+          }
+        },
+        "required": [
+          "recommendation_id",
+          "grind_clicks",
+          "dose_g",
+          "yield_g",
+          "brew_temp_c",
+          "target_time_lo_s",
+          "target_time_hi_s",
+          "headline",
+          "why",
+          "what_to_watch",
+          "confidence",
+          "similar_coffees"
+        ],
+        "title": "AiSuggestionOut",
+        "type": "object"
+      },
+      "AiSuggestionRequest": {
+        "description": "Which coffee to ask about: one in the library, or a scanned bag.",
+        "properties": {
+          "bean_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bean Id"
+          },
+          "coffee_data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coffee Data"
+          }
+        },
+        "title": "AiSuggestionRequest",
+        "type": "object"
+      },
       "BeanRecordInput": {
         "properties": {
           "log": {
@@ -537,6 +649,13 @@
             "title": "Logs Count",
             "type": "integer"
           },
+          "looked_up": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Looked Up",
+            "type": "object"
+          },
           "origin": {
             "title": "Origin",
             "type": "string"
@@ -573,6 +692,7 @@
           "process",
           "roast_level",
           "roast_date",
+          "looked_up",
           "last_brewed_at",
           "logs_count",
           "latest_log"
@@ -1041,6 +1161,17 @@
               }
             ],
             "title": "Actual Grind"
+          },
+          "ai_recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Recommendation Id"
           },
           "astringent": {
             "anyOf": [
@@ -2051,6 +2182,21 @@
             ],
             "title": "Preinfusion S"
           },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "return_to_best",
+                  "experiment"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
           "target_time_lo_s": {
             "anyOf": [
               {
@@ -2096,7 +2242,8 @@
           "pause_s",
           "basis",
           "confidence",
-          "guardrails_hit"
+          "guardrails_hit",
+          "step"
         ],
         "title": "RecipeOut",
         "type": "object"
@@ -2533,6 +2680,10 @@
       "VersionOut": {
         "additionalProperties": false,
         "properties": {
+          "ai_suggestion": {
+            "title": "Ai Suggestion",
+            "type": "boolean"
+          },
           "asset_version": {
             "anyOf": [
               {
@@ -2551,7 +2702,8 @@
         },
         "required": [
           "asset_version",
-          "engine_version"
+          "engine_version",
+          "ai_suggestion"
         ],
         "title": "VersionOut",
         "type": "object"
@@ -2583,6 +2735,45 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/ai-suggestion": {
+      "post": {
+        "description": "EXPERIMENTAL: the next shot as the language model would pull it.\n\nIndependent of the engine by design -- the model never sees the engine's\nrecipe -- and stored with ``source='ai'`` so the two can be compared.",
+        "operationId": "ai_suggestion_api_ai_suggestion_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSuggestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSuggestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Suggestion"
+      }
+    },
     "/api/analyze": {
       "post": {
         "operationId": "analyze_image_api_analyze_post",

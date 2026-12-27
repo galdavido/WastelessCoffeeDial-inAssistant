@@ -34,7 +34,10 @@ class FeedbackRequest(BaseModel):
     # part of time_s -- see docs/science.md#preinfusion.
     preinfusion_s: float | None = None
     pause_s: float | None = None
+    # What was on screen when the shot was pulled: the engine's recipe and, if
+    # it was asked for, the AI's. Both are stored; neither is "the one followed".
     recommendation_id: int | None = None
+    ai_recommendation_id: int | None = None
 
 
 class RecommendationRequest(BaseModel):
@@ -57,6 +60,19 @@ class RecommendationRequest(BaseModel):
 
     @model_validator(mode="after")
     def _needs_a_subject(self) -> RecommendationRequest:
+        if self.coffee_data is None and self.bean_id is None:
+            raise ValueError("coffee_data or bean_id is required")
+        return self
+
+
+class AiSuggestionRequest(BaseModel):
+    """Which coffee to ask about: one in the library, or a scanned bag."""
+
+    coffee_data: dict[str, Any] | None = None
+    bean_id: int | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_subject(self) -> AiSuggestionRequest:
         if self.coffee_data is None and self.bean_id is None:
             raise ValueError("coffee_data or bean_id is required")
         return self

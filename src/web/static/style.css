@@ -1309,6 +1309,10 @@ select.input { background-image: none; }
 
 /* The prose that reads the chart out loud. Keyed to the warn hue because it
    is nearly always reporting a guardrail. */
+.lookup-sources { margin-top: 4px; font-size: 12.5px; color: var(--text-2); }
+.lookup-sources span { display: block; }
+.lookup-sources a { color: var(--accent); }
+
 /* The use-less-coffee suggestion: a printed aside, keyed in the accent
    rather than --bad, because it is an opportunity, not a fault. */
 .rec-suggestion {
@@ -1322,6 +1326,13 @@ select.input { background-image: none; }
   color: var(--accent); font-weight: 600; margin-bottom: 6px;
 }
 .rec-suggestion p { font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+
+/* The AI card is set apart from the engine's: a dashed edge, never a new hue. */
+.ai-card { border-style: dashed; border-color: var(--accent); }
+.ai-card .rec-header .chip { margin-left: auto; }
+.ai-card .recipe-grid { margin-top: 12px; }
+.ai-card .btn { margin-top: 10px; }
+.chip-step { border-color: var(--accent); color: var(--accent); }
 
 .fit-callout {
   border-left: 2px solid var(--bad);

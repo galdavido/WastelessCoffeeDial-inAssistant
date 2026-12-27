@@ -26,6 +26,8 @@ from .brewing import (
     beta_prior,
     dose_term,
     normalised_time,
+    prep_comparable,
+    value_of,
 )
 from .calibration import Calibration, fit_setup
 
@@ -96,6 +98,58 @@ class PriorOnlyTimeModel:
 
     def fit(self, train: Sequence[ShotRecord]) -> Predictor | None:
         return EngineTimeModel(self.caps).fit(train[:1])
+
+
+@dataclass(frozen=True)
+class AnchoredTimeModel:
+    """The law in the differential form a correction uses: slope from the fit,
+    level from this coffee's own shots carried to the asked setting and dose.
+
+    ``all_shots=False`` is what ``brewing.correct()`` does today: the last shot,
+    averaged with its repeats at the same setting. ``all_shots=True`` averages
+    every shot of the coffee instead. Scored side by side so that switching is
+    a measured decision. A new coffee falls back to the law, as the engine does.
+    Expects ``train`` newest first.
+    """
+
+    caps: GrinderCaps
+    all_shots: bool
+    name: str
+
+    def fit(self, train: Sequence[ShotRecord]) -> Predictor | None:
+        prior = beta_prior(self.caps)
+        law = EngineTimeModel(self.caps).fit(train)
+
+        def predict(shot: ShotRecord) -> float | None:
+            own = [
+                s
+                for s in train
+                if s.bean_id == shot.bean_id
+                and s.grind_clicks is not None
+                and log_time(s) is not None
+            ]
+            if not own or shot.grind_clicks is None:
+                return law(shot) if law is not None else None
+            last = own[0]
+            if not self.all_shots:
+                own = [
+                    s
+                    for s in own
+                    if s.grind_clicks == last.grind_clicks
+                    and abs(s.dose_g - last.dose_g) < value_of("dose_pair_min_diff_g")
+                    and prep_comparable(last, s)
+                ]
+            fit = fit_setup(train, self.caps, prior)
+            carried = [
+                level
+                + (fit.beta or 0.0) * (shot.grind_clicks - s.grind_clicks)
+                + fit.gamma * math.log(shot.dose_g / s.dose_g)
+                for s in own
+                if (level := log_time(s)) is not None and s.grind_clicks is not None
+            ]
+            return statistics.fmean(carried)
+
+        return predict
 
 
 @dataclass(frozen=True)

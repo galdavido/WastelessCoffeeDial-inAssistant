@@ -36,6 +36,7 @@ from .brewing import (
     dose_term,
     normalised_time,
     prep_incomparable_reason,
+    shot_noise,
     value_of,
 )
 
@@ -194,8 +195,8 @@ def theil_sen_comparable(
     return statistics.median(slopes)
 
 
-def dose_slopes(shots: Sequence[ShotRecord], beta: float) -> list[float]:
-    """Pairwise estimates of gamma: d ln T_r / d ln dose, grind taken out.
+def dose_slopes(shots: Sequence[ShotRecord], beta: float) -> list[tuple[float, float]]:
+    """Pairwise estimates of gamma: (d ln T_r / d ln dose, d ln dose).
 
     The same pairs theil_sen_pairs() would accept -- one coffee, prepared the
     same way -- restricted to those whose doses differ by enough to measure.
@@ -211,7 +212,7 @@ def dose_slopes(shots: Sequence[ShotRecord], beta: float) -> list[float]:
         and shot.dose_g > 0
         and normalised_time(shot) not in (None, 0)
     ]
-    out: list[float] = []
+    out: list[tuple[float, float]] = []
     for i, (a, tr_a) in enumerate(usable):
         for b, tr_b in usable[i + 1 :]:
             if a.bean_id != b.bean_id or abs(a.dose_g - b.dose_g) < min_diff:
@@ -222,7 +223,8 @@ def dose_slopes(shots: Sequence[ShotRecord], beta: float) -> list[float]:
             assert b.grind_clicks is not None
             rise = math.log(tr_b) - math.log(tr_a)
             rise -= beta * (b.grind_clicks - a.grind_clicks)
-            out.append(rise / (_dose_log(b) - _dose_log(a)))
+            run = _dose_log(b) - _dose_log(a)
+            out.append((rise / run, run))
     return out
 
 
@@ -231,16 +233,25 @@ def fit_gamma(
 ) -> tuple[float, float | None, float, int]:
     """(gamma, gamma_fitted, weight, pairs): the dose exponent, shrunk.
 
+    Weighted by precision, not by counting pairs: a pair's slope carries the
+    noise of two shots divided by the gap in ln(dose), so half a gram apart it
+    is almost pure noise and four grams apart it is a measurement. The prior
+    holds until the pairs together are sharper than it is
+    (docs/science.md#dose-fit).
+
     A fit at or below zero says a heavier dose ran *faster*, which no bed of
     coffee does; like a wrong-signed beta it is discarded rather than trusted.
     """
     slopes = dose_slopes(shots, beta)
     if not slopes:
         return prior, None, 0.0, 0
-    fitted = statistics.median(slopes)
+    fitted = statistics.median(slope for slope, _ in slopes)
     if fitted <= 0:
         return prior, None, 0.0, len(slopes)
-    weight = len(slopes) / (len(slopes) + value_of("kappa_dose"))
+    noise, _ = shot_noise(shots)
+    information = sum(run**2 for _, run in slopes) / (2.0 * noise**2)
+    prior_information = 1.0 / value_of("dose_exponent_prior_sd") ** 2
+    weight = information / (information + prior_information)
     return weight * fitted + (1.0 - weight) * prior, fitted, weight, len(slopes)
 
 

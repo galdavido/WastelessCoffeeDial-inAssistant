@@ -60,6 +60,7 @@ cp .env.example .env    # then set POSTGRES_PASSWORD and GEMINI_API_KEY
 | `WCDA_LLM_BUDGET_S` | Wall-clock budget, in seconds, for the whole Gemini chain behind the explanation; over it, the template wins | `4` |
 | `WCDA_VISION_BUDGET_S` | The same budget for bag-photo OCR, which has no fallback | `45` |
 | `LOG_LEVEL` | Python logging level | `INFO` |
+| `WCDA_BEAN_LOOKUP` | `1` looks up a missing roast level or process on the web every night, with the self-hosted SearXNG and Ollama of `compose.yaml`'s `lookup` profile (set `COMPOSE_PROFILES=lookup` too; needs an NVIDIA GPU). `WCDA_LOOKUP_HOUR`, `WCDA_LOOKUP_TZ` and `WCDA_LOOKUP_MODEL` tune it. By hand: `python -m core.bean_lookup --dry-run` | off |
 | `WCDA_ADMIN_DATABASE_URL`, `WCDA_ADMIN_TOKEN` | Dev only: the `/admin` usage dashboard over the prod database | unset |
 
 ## Run it
@@ -153,10 +154,14 @@ requests: lint, format, mypy, pyright, migrations, tests and a Docker build.
 ```text
 src/
   ai/          vision.py (bag OCR), rationale.py (explanation), model_selection.py
+               suggestion.py (experimental AI next shot, WCDA_AI_SUGGESTION)
+               web_lookup.py (roast level and process from the web, no Gemini)
   core/
     routes/    meta, recipe, coffees, gear -- the HTTP API
     engine.py  one recommendation: retrieve, calibrate, correct, guard, explain
-    brewing.py, calibration.py, retrieval.py   the deterministic engine
+    brewing.py, calibration.py, next_step.py, retrieval.py   the deterministic engine
+    ai_facts.py                                what the AI suggestion is told
+    bean_lookup.py                             the nightly run of web_lookup
     eval_harness.py, backtest_cli.py           measuring the engine
     parsing.py, beans.py, setups.py, shots.py  helpers behind the routes
     web_schemas.py, api_schemas.py             request and response models

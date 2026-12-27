@@ -328,14 +328,24 @@ def delete_setup(
     # Shots and recommendations keep their setup: it is what makes a click
     # number mean anything, and calibration reads shots by setup. So a setup
     # with history stays, rather than failing on the foreign key with a 500.
-    for model in (DialInLog, Recommendation):
-        if db.query(model.id).filter(model.setup_id == setup_id).first() is not None:
+    # A recipe for a scanned bag that was never brewed is not history.
+    never_brewed = db.query(Recommendation).filter(
+        Recommendation.setup_id == setup_id, Recommendation.bean_id.is_(None)
+    )
+    for query in (
+        db.query(DialInLog.id).filter(DialInLog.setup_id == setup_id),
+        db.query(Recommendation.id).filter(
+            Recommendation.setup_id == setup_id, Recommendation.bean_id.isnot(None)
+        ),
+    ):
+        if query.first() is not None:
             raise HTTPException(
                 status_code=400,
                 detail="This setup has shots logged on it, so it can't be "
                 "deleted -- they are what its recommendations are learned from.",
             )
     try:
+        never_brewed.delete(synchronize_session=False)
         db.delete(setup)
         db.commit()
         next_setup = (

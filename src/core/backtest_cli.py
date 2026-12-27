@@ -15,15 +15,19 @@ from __future__ import annotations
 
 import argparse
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from database.database import SessionLocal
-from database.models import BrewSetup
+from database.models import Bean, BrewSetup, DialInLog, Recommendation, as_float
 
 from .auth import single_user_owner
 from .brewing import GrinderCaps, target_for
 from .engine import grinder_caps, machine_caps
-from .eval_harness import backtest, compare_models
-from .retrieval import fetch_calibration_shots
+from .eval_harness import Outcome, backtest, compare_models, outcome_table
+from .retrieval import fetch_calibration_shots, to_shot_record
 from .time_models import (
+    AnchoredTimeModel,
     BeanMeanTimeModel,
     EngineTimeModel,
     PriorOnlyTimeModel,
@@ -36,6 +40,8 @@ def comparison_models(caps: GrinderCaps) -> list[TimeModel]:
     models: list[TimeModel] = [
         EngineTimeModel(caps),
         PriorOnlyTimeModel(caps),
+        AnchoredTimeModel(caps, all_shots=False, name="last_shot"),
+        AnchoredTimeModel(caps, all_shots=True, name="all_shots"),
         BeanMeanTimeModel(),
     ]
     try:
@@ -48,6 +54,32 @@ def comparison_models(caps: GrinderCaps) -> list[TimeModel]:
     else:
         models += challengers()
     return models
+
+
+def linked_outcomes(db: Session, owner: str, setup_id: int) -> list[Outcome]:
+    """Every shot on this setup beside each proposal stored for it.
+
+    A shot can appear for the engine and for the AI. An AI proposal nobody saw
+    is counted apart: it can match a shot but cannot have led to it.
+    """
+    found: list[Outcome] = []
+    for link in (DialInLog.recommendation_id, DialInLog.ai_recommendation_id):
+        rows = db.execute(
+            select(DialInLog, Bean, Recommendation)
+            .join(Bean, DialInLog.bean_id == Bean.id)
+            .join(Recommendation, link == Recommendation.id)
+            .where(DialInLog.owner == owner, DialInLog.setup_id == setup_id)
+        ).tuples()
+        for log, bean, rec in rows:
+            unseen = (rec.inputs_json or {}).get("shown") is False
+            found.append(
+                Outcome(
+                    f"{rec.source} (unseen)" if unseen else rec.source,
+                    as_float(rec.grind_clicks),
+                    to_shot_record(log, bean),
+                )
+            )
+    return found
 
 
 def run(
@@ -85,6 +117,7 @@ def run(
                 )
             report = backtest(shots, target_for(), caps, machine)
             print(report.render())
+            print(outcome_table(linked_outcomes(db, owner, setup.id), caps.step_clicks))
             if compare:
                 print()
                 models = comparison_models(caps)
