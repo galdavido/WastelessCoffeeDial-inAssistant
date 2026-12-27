@@ -13,6 +13,7 @@ from starlette.responses import Response
 from core.admin_db import admin_enabled, warn_if_half_configured
 from core.admin_routes import register_admin_routes
 from core.auth import warn_if_misconfigured
+from core.bean_lookup import start_nightly
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
 from core.routes import register_routes
 from core.routes.common import STATIC_DIR
@@ -37,8 +38,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     seed_baseline_equipment()
     warn_if_misconfigured()
     warn_if_half_configured()
+    nightly = start_nightly()
     logger.info("Startup complete.")
     yield
+    if nightly is not None:
+        nightly.set()
 
 
 _SECURITY_HEADERS = {

@@ -30,7 +30,6 @@ let currentRecommendationId = null;
    arrives after the coffee or recipe changed is dropped. */
 let aiEnabled = false;
 let aiSuggestion = null;
-let aiFollowed = false;
 let aiRequest = 0;
 /* The active setup, mirrored into the header chip. */
 let activeSetupId = null;
@@ -585,6 +584,7 @@ async function loadRecents() {
           <div>
             <h3 class="log-title">${escapeHtml(entry.roaster)} ${escapeHtml(entry.bean_name)}</h3>
             <p class="log-meta">${escapeHtml(entry.origin)} • ${escapeHtml(entry.process)} • ${escapeHtml(entry.roast_level)}</p>
+            <p class="lookup-sources" hidden></p>
           </div>
           <span class="log-rating">${escapeHtml(String(shots))} shot${shots === 1 ? '' : 's'}</span>
         </div>
@@ -598,6 +598,8 @@ async function loadRecents() {
           <button class="btn btn-sm btn-ghost js-delete-record">Delete</button>
         </div>
       `;
+
+      renderLookupSources(card.querySelector('.lookup-sources'), entry);
 
       const open = () => openBean(entry);
       card.addEventListener('click', open);
@@ -625,6 +627,31 @@ async function loadRecents() {
   }
 }
 
+/* Where a value the nightly lookup filled in came from. Built with DOM calls:
+   the address is a stranger's. */
+function renderLookupSources(box, entry) {
+  if (!box) return;
+  box.textContent = '';
+  const found = Object.entries(entry?.looked_up || {});
+  box.hidden = !found.length;
+  found.forEach(([field, url]) => {
+    let host;
+    try { host = new URL(url); } catch { return; }
+    if (host.protocol !== 'https:' && host.protocol !== 'http:') return;
+    const line = document.createElement('span');
+    line.textContent = `${field === 'process' ? 'Process' : 'Roast level'} found online: `;
+    const link = document.createElement('a');
+    link.href = host.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = host.hostname.replace(/^www\./, '');
+    link.addEventListener('click', (e) => e.stopPropagation());
+    link.addEventListener('keydown', (e) => e.stopPropagation());
+    line.appendChild(link);
+    box.appendChild(line);
+  });
+}
+
 function openRecordEditor(entry = null) {
   editingBeanId = entry ? Number(entry.bean_id) : null;
   $('log-editor-title').textContent = editingBeanId ? 'Edit Record' : 'Add Record';
@@ -637,6 +664,7 @@ function openRecordEditor(entry = null) {
   // The scan can misread the date; this is where it gets put right.
   $('form-roast-date').value = entry?.roast_date || '';
   $('form-roast-date').max = localIsoDate(new Date());
+  renderLookupSources($('form-lookup-sources'), entry);
   $('form-grind-setting').value = entry?.latest_log?.grind_setting || '';
   $('form-dose').value = entry?.latest_log?.dose_g ?? '';
   $('form-yield').value = entry?.latest_log?.yield_g ?? '';
@@ -977,12 +1005,12 @@ function renderRecipeGrid(grid, r) {
 
 /* ── The AI card (experimental) ─────────────────────────────────────────── */
 /* The one place the numbers are not the engine's. They stay in their own card
-   and are used for a shot only once "I'll brew this one" is pressed; the shot
-   is then linked to the AI's proposal, so the two can be compared later. */
+   and never fill in the shot wizard. Every shot is stored with the engine's
+   recipe, the AI's proposal and what was actually set, so there is nothing to
+   choose here: the comparison is made from the data later. */
 function resetAiCard() {
   aiRequest += 1;
   aiSuggestion = null;
-  aiFollowed = false;
   const card = $('ai-card');
   if (!card) return;
   card.hidden = !aiEnabled;
@@ -990,15 +1018,6 @@ function resetAiCard() {
   $('ai-status').textContent = '';
   $('btn-ai-ask').disabled = false;
   $('btn-ai-ask').textContent = 'Ask the AI';
-}
-
-function renderAiFollow() {
-  const btn = $('btn-ai-follow');
-  btn.setAttribute('aria-pressed', String(aiFollowed));
-  btn.textContent = aiFollowed ? 'Brewing this one ✓' : 'I’ll brew this one';
-  $('ai-status').textContent = aiFollowed
-    ? '“Log this shot” now starts from the AI’s numbers. Tap again to go back to the recipe above.'
-    : '';
 }
 
 async function askAi() {
@@ -1030,7 +1049,7 @@ async function askAi() {
       + (n ? `It also saw ${n} similarly roasted ${n === 1 ? 'coffee' : 'coffees'}.`
         : 'It had no similarly roasted coffees to compare.');
     $('ai-result').hidden = false;
-    renderAiFollow();
+    $('ai-status').textContent = '';
   } catch (err) {
     if (ticket !== aiRequest) return;
     $('ai-status').textContent = err.message || 'Could not get an AI suggestion';
@@ -1040,11 +1059,6 @@ async function askAi() {
 }
 
 on('btn-ai-ask', 'click', () => askAi());
-on('btn-ai-follow', 'click', () => {
-  if (!aiSuggestion) return;
-  aiFollowed = !aiFollowed;
-  renderAiFollow();
-});
 
 function renderRecipe(data) {
   setRecommendation(data);
@@ -1716,10 +1730,8 @@ function openShotWizard() {
     showToast('Nothing to log — pick a coffee first');
     return;
   }
-  // The AI's numbers only when the user chose them; the engine's otherwise.
-  const followed = aiFollowed ? aiSuggestion : null;
-  const plan = followed ?? currentRecipe;
-  const dose = followed?.dose_g ?? currentScanDose() ?? currentCoffeeData?.preferred_dose_g ?? '';
+  const plan = currentRecipe;
+  const dose = currentScanDose() ?? currentCoffeeData?.preferred_dose_g ?? '';
   $('wiz-grind').value = plan?.grind_clicks ?? '';
   $('wiz-dose').value = dose === '' ? '' : String(dose);
   $('wiz-yield').value = plan?.yield_g ?? '';
@@ -1730,9 +1742,18 @@ function openShotWizard() {
   const tempHint = $('wiz-temp-hint');
   if (tempHint) {
     tempHint.textContent = plan?.brew_temp_c != null
-      ? 'From the recipe you are following.'
+      ? 'From the recipe.'
       : 'Recorded either way — shots at different temperatures are not '
         + 'compared as evidence about the grind.';
+  }
+  const aiHint = $('wiz-ai-hint');
+  if (aiHint) {
+    const ai = aiSuggestion;
+    aiHint.hidden = !ai;
+    aiHint.textContent = ai
+      ? `The AI suggested: grind ${ai.grind_clicks}, ${ai.dose_g} g in, ${ai.yield_g} g out`
+        + (ai.brew_temp_c != null ? `, ${ai.brew_temp_c} °C.` : '.')
+      : '';
   }
   $('wiz-astringent').checked = false;
   wizTaste = null;
@@ -1870,9 +1891,8 @@ async function saveFeedback(worked) {
         preinfusion_s:  num(worked?.preinfusion_s),
         pause_s:        num(worked?.pause_s),
         brew_temp_c:    num(worked?.brew_temp_c),
-        recommendation_id: aiFollowed && aiSuggestion
-          ? aiSuggestion.recommendation_id
-          : currentRecommendationId,
+        recommendation_id: currentRecommendationId,
+        ai_recommendation_id: aiSuggestion?.recommendation_id ?? null,
         image_name:     currentImageName,
       }),
     });

@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=53" />
+  <link rel="stylesheet" href="/static/style.css?v=55" />
 </head>
 <body>
   <div id="app">
@@ -213,7 +213,6 @@
               <div class="recipe-grid" id="ai-grid"></div>
               <div class="rec-body" id="ai-text"></div>
               <p class="recipe-confidence" id="ai-confidence"></p>
-              <button class="btn btn-sm btn-primary" id="btn-ai-follow" type="button" aria-pressed="false">I’ll brew this one</button>
             </div>
             <p class="dialog-hint" id="ai-status" role="status"></p>
             <button class="btn btn-sm btn-ghost" id="btn-ai-ask" type="button">Ask the AI</button>
@@ -415,6 +414,7 @@
         </label>
         <p class="dialog-hint" id="wiz-step1-hint">Pre-filled from the recipe. Change it to whatever you actually set.</p>
         <p class="dialog-hint" id="wiz-temp-hint"></p>
+        <p class="dialog-hint" id="wiz-ai-hint" hidden></p>
       </section>
 
       <!-- Step 2 — the timer. The pane itself is the button. -->
@@ -576,6 +576,7 @@
             <label class="field"><span class="field-label">Roast date</span>
               <input class="input" type="date" id="form-roast-date" /></label>
           </div>
+          <p class="lookup-sources" id="form-lookup-sources" hidden></p>
         </div>
         <div class="form-section">
           <div class="form-section-title">Latest dial-in</div>
@@ -709,6 +710,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=53"></script>
+  <script src="/static/app.js?v=55"></script>
 </body>
 </html>

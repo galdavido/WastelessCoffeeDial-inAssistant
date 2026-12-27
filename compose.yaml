@@ -53,6 +53,11 @@ services:
       # EXPERIMENTAL: the AI suggestion card on the Recipe tab. On here only;
       # compose.prod.yaml leaves it unset, which means off.
       WCDA_AI_SUGGESTION: ${WCDA_AI_SUGGESTION:-1}
+      # Nightly search for a missing roast level or process. Needs the two
+      # services of the `lookup` profile below.
+      WCDA_BEAN_LOOKUP: ${WCDA_BEAN_LOOKUP:-}
+      WCDA_SEARXNG_URL: http://searxng:8080
+      WCDA_OLLAMA_URL: http://ollama:11434
     depends_on:
       db:
         condition: service_healthy
@@ -97,6 +102,59 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # The bean lookup's own search engine and language model, so that it depends
+  # on no paid API. Started only with COMPOSE_PROFILES=lookup in .env. Neither
+  # publishes a port: only `web` talks to them.
+  searxng:
+    image: searxng/searxng:2026.12.26-34c191342
+    profiles: [lookup]
+    restart: unless-stopped
+    environment:
+      # Signs browser sessions, of which there are none here.
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-not-reachable-from-outside}
+    configs:
+      - source: searxng_settings
+        target: /etc/searxng/settings.yml
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+
+  # Needs an NVIDIA GPU with 4 GB and the container toolkit. Holds no memory
+  # between runs: the lookup unloads the model when it is done.
+  ollama:
+    image: ollama/ollama:0.40.26
+    profiles: [lookup]
+    restart: unless-stopped
+    environment:
+      # Every page is a new prompt. llama.cpp would keep each one in RAM (up to
+      # 8 GB) and be killed at the limit below.
+      LLAMA_ARG_CACHE_RAM: "0"
+    volumes:
+      - ollama_models:/root/.ollama
+    # The model lives on the GPU; without a cap its file cache fills this small
+    # host's memory and pushes the databases into swap.
+    mem_limit: 3g
+    memswap_limit: 3g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    security_opt:
+      - no-new-privileges:true
+
+configs:
+  searxng_settings:
+    content: |
+      use_default_settings: true
+      server:
+        limiter: false
+      search:
+        formats: [html, json]
+
 volumes:
   postgres_data:
   log_images:
+  ollama_models:

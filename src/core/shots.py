@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from sqlalchemy import func
+
 from database.models import Bean, BrewSetup, DialInLog, Recommendation
 
 from .beans import match_bean, transient_bean
@@ -102,8 +104,8 @@ def new_shot(owner: str, bean_id: int, setup: BrewSetup, **fields: Any) -> DialI
     )
 
 
-def _bean_for_shot(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean:
-    """The coffee a shot belongs to, created on its first shot.
+def known_bean(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean | None:
+    """The library coffee a shot belongs to, or None for a bag not stored yet.
 
     An explicit id beats the fuzzy name match: find_existing_bean's 0.9
     similarity threshold is a good guess at identity but is not identity, so a
@@ -117,8 +119,12 @@ def _bean_for_shot(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean:
         # A bean_id from another user's library must not attach a shot.
         if bean is not None and bean.owner == owner:
             return bean
+    return match_bean(db, owner, coffee_data)
 
-    existing = match_bean(db, owner, coffee_data)
+
+def _bean_for_shot(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean:
+    """The coffee a shot belongs to, created on its first shot."""
+    existing = known_bean(db, owner, coffee_data)
     if existing is not None:
         return existing
 
@@ -128,8 +134,62 @@ def _bean_for_shot(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean:
     return bean
 
 
-def save_shot(db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest) -> Bean:
-    """Record a shot from the wizard, and return the coffee it was logged on.
+def _proposals(
+    db: Any, owner: str, bean: Bean, ids: tuple[int | None, ...]
+) -> dict[str, int]:
+    """The recommendations a shot was pulled beside, as {source: id}.
+
+    The client echoes the ids it was shown. Only this user's count: otherwise
+    any id would attach a stranger's recommendation to this shot, and the shot
+    history would then show their suggested grind. Filed by each row's own
+    source, so a cached client that sends an AI id as `recommendation_id` is
+    still recorded correctly.
+    """
+    found: dict[str, int] = {}
+    for rec in db.query(Recommendation).filter(
+        Recommendation.id.in_([i for i in ids if i is not None]),
+        Recommendation.owner == owner,
+    ):
+        found[rec.source] = rec.id
+        # Proposed for a scanned bag before its first shot stored the coffee.
+        if rec.bean_id is None:
+            rec.bean_id = bean.id
+    return found
+
+
+def _ai_proposal_since_last_shot(
+    db: Any, owner: str, setup: BrewSetup, bean: Bean
+) -> int | None:
+    """The newest AI proposal the user saw for this coffee and has not used up.
+
+    The page forgets the card when it reloads or the dose changes; the user has
+    still read it, so the shot must not be filed as pulled without one.
+    """
+    newest_shot = (
+        db.query(func.max(DialInLog.created_at))
+        .filter(DialInLog.owner == owner, DialInLog.bean_id == bean.id)
+        .scalar()
+    )
+    query = db.query(Recommendation).filter(
+        Recommendation.owner == owner,
+        Recommendation.source == "ai",
+        Recommendation.bean_id == bean.id,
+        Recommendation.setup_id == setup.id,
+    )
+    if newest_shot is not None:
+        query = query.filter(Recommendation.created_at > newest_shot)
+    for rec in query.order_by(Recommendation.id.desc()):
+        # An unseen one is stored after its shot, so it is newer than it too.
+        stored: dict[str, Any] = rec.inputs_json or {}
+        if stored.get("shown") is not False:
+            return int(rec.id)
+    return None
+
+
+def save_shot(
+    db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest
+) -> DialInLog:
+    """Record a shot from the wizard, and return the stored row.
 
     One transaction: a first shot on a new bag creates the coffee and the shot
     together, or neither.
@@ -145,54 +205,44 @@ def save_shot(db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest) -> B
     time_s = None if body.time_s is None else round(body.time_s)
     image_name = body.image_name or body.coffee_data.get("image_name")
 
-    # The client echoes the id of the recommendation it was shown. Only link
-    # it if it is this user's: otherwise any id would attach a stranger's
-    # recommendation to this shot, and the shot history would then show their
-    # suggested grind.
-    recommendation_id = body.recommendation_id
-    if recommendation_id is not None:
-        owned = (
-            db.query(Recommendation.id)
-            .filter(
-                Recommendation.id == recommendation_id,
-                Recommendation.owner == owner,
-            )
-            .first()
-        )
-        if owned is None:
-            recommendation_id = None
+    proposals = _proposals(
+        db, owner, bean, (body.recommendation_id, body.ai_recommendation_id)
+    )
+    ai_recommendation_id = proposals.get("ai") or _ai_proposal_since_last_shot(
+        db, owner, setup, bean
+    )
 
-    db.add(
-        new_shot(
-            owner,
-            bean.id,
-            setup,
-            grind_setting=grind_setting,
+    log = new_shot(
+        owner,
+        bean.id,
+        setup,
+        grind_setting=grind_setting,
+        grind_clicks=grind_clicks,
+        dose_g=body.dose_g
+        if body.dose_g is not None
+        else get_default_dose_g(db, owner),
+        # Whatever the user actually measured; anything they left blank
+        # stays None rather than being filled with a default.
+        yield_g=body.yield_g,
+        time_s=time_s,
+        taste_axis=body.taste_axis,
+        astringent=body.astringent,
+        rating=body.rating,
+        brew_temp_c=body.brew_temp_c,
+        preinfusion_s=body.preinfusion_s,
+        pause_s=body.pause_s,
+        recommendation_id=proposals.get("engine"),
+        ai_recommendation_id=ai_recommendation_id,
+        data_quality=classify_data_quality(
             grind_clicks=grind_clicks,
-            dose_g=body.dose_g
-            if body.dose_g is not None
-            else get_default_dose_g(db, owner),
-            # Whatever the user actually measured; anything they left blank
-            # stays None rather than being filled with a default.
-            yield_g=body.yield_g,
             time_s=time_s,
+            yield_g=body.yield_g,
+            rating=body.rating,
             taste_axis=body.taste_axis,
             astringent=body.astringent,
-            rating=body.rating,
-            brew_temp_c=body.brew_temp_c,
-            preinfusion_s=body.preinfusion_s,
-            pause_s=body.pause_s,
-            recommendation_id=recommendation_id,
-            data_quality=classify_data_quality(
-                grind_clicks=grind_clicks,
-                time_s=time_s,
-                yield_g=body.yield_g,
-                rating=body.rating,
-                taste_axis=body.taste_axis,
-                astringent=body.astringent,
-            ),
-            image_path=os.path.basename(str(image_name)) if image_name else None,
-        )
+        ),
+        image_path=os.path.basename(str(image_name)) if image_name else None,
     )
+    db.add(log)
     db.commit()
-    return bean
+    return log

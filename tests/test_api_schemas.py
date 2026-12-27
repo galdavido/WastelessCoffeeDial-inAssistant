@@ -314,6 +314,7 @@ class TestLibraryModels(unittest.TestCase):
                 "process": "Washed",
                 "roast_level": "Light",
                 "roast_date": None,
+                "looked_up": {},
                 "last_brewed_at": None,
                 "logs_count": 0,
                 "latest_log": None,

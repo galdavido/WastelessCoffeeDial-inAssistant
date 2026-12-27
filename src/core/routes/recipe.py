@@ -7,7 +7,7 @@ import os
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,11 @@ from ai.suggestion import SuggestionError, suggest_shot, suggestion_enabled
 from ai.vision import VisionError, analyze_coffee_bag
 from database.models import Bean, BrewSetup, as_float
 
-from ..ai_facts import persist_suggestion, suggestion_facts
+from ..ai_facts import (
+    persist_suggestion,
+    record_unseen_suggestion,
+    suggestion_facts,
+)
 from ..api_schemas import AiSuggestionOut, BeanSavedOut, FitOut, RecommendationOut
 from ..auth import get_owner
 from ..beans import (
@@ -34,7 +38,7 @@ from ..engine import (
     serialize_result,
 )
 from ..setups import get_default_dose_g
-from ..shots import save_shot
+from ..shots import known_bean, save_shot
 from ..web_schemas import AiSuggestionRequest, FeedbackRequest, RecommendationRequest
 from .common import active_setup, server_error, uploads_dir
 
@@ -98,13 +102,12 @@ def _recommend(
         and result.recipe.basis in ("prior", "setup_law")
     )
 
-    recommendation_id: int | None = None
     # Mapped[int] describes a stored row; a transient bean has no id yet.
     if bean.id is not None:  # pyright: ignore[reportUnnecessaryComparison]
         coffee_data["bean_id"] = bean.id
-        # Only persist against a bean that actually exists; a transient
-        # stand-in has no row to reference.
-        recommendation_id = persist_recommendation(db, owner, result, setup, bean)
+    # A scanned bag's recipe is stored too, without a coffee until its first
+    # shot creates one (shots.save_shot fills it in).
+    recommendation_id = persist_recommendation(db, owner, result, setup, bean)
 
     return {
         "coffee_data": coffee_data,
@@ -313,17 +316,32 @@ def ai_suggestion(
 @router.post("/api/feedback", response_model=BeanSavedOut)
 def save_feedback(
     body: FeedbackRequest,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     owner: str = Depends(get_owner),
     setup: BrewSetup = Depends(active_setup),
 ) -> dict[str, Any]:
     """Log a shot. Returns the coffee's id, which is new on a bag's first shot."""
+    facts: dict[str, Any] | None = None
+    if suggestion_enabled() and body.ai_recommendation_id is None:
+        # Read before the shot is stored; see record_unseen_suggestion.
+        try:
+            subject = known_bean(db, owner, body.coffee_data) or transient_bean(
+                owner, body.coffee_data
+            )
+            facts = suggestion_facts(db, owner, setup, subject)
+        except Exception:
+            db.rollback()
+            logger.warning("no facts for the AI comparison", exc_info=True)
+
     try:
-        bean = save_shot(db, owner, setup, body)
+        log = save_shot(db, owner, setup, body)
     except Exception as exc:
         db.rollback()
         raise server_error(exc, "save feedback") from exc
-    return {"status": "saved", "bean_id": bean.id}
+    if facts is not None and log.ai_recommendation_id is None:
+        background.add_task(record_unseen_suggestion, owner, setup.id, log.id, facts)
+    return {"status": "saved", "bean_id": log.bean_id}
 
 
 @router.get("/api/log-images/{image_name}")

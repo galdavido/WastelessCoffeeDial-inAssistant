@@ -101,6 +101,7 @@ class TestTheRoute(FlowTestCase):
             return proposal(brew_temp_c=None), "stub-model"
 
         self._patches.enter_context(patch("core.routes.recipe.suggest_shot", answer))
+        self._patches.enter_context(patch("core.ai_facts.suggest_shot", answer))
         self._patches.enter_context(patch.dict(os.environ, {"WCDA_AI_SUGGESTION": "1"}))
 
     def _coffee(self, name: str, roast: str, grind: str) -> int:
@@ -164,22 +165,100 @@ class TestTheRoute(FlowTestCase):
         )
         self.assertEqual(self.facts["similar_coffees"], [])
 
-    def test_a_shot_that_followed_it_is_linked_to_an_ai_row(self) -> None:
+    def _last_shot(self) -> tuple[Any, Any, Any]:
+        """The newest shot, with the engine's and the AI's row for it."""
         from database.database import SessionLocal
         from database.models import DialInLog, Recommendation
 
+        with SessionLocal() as db:
+            log = (
+                db.query(DialInLog)
+                .filter_by(owner=self.api.owner)
+                .order_by(DialInLog.id.desc())
+                .first()
+            )
+            assert log is not None
+            engine, ai = (
+                db.get(Recommendation, i) if i else None
+                for i in (log.recommendation_id, log.ai_recommendation_id)
+            )
+            db.expunge_all()
+            return log, engine, ai
+
+    def _ask(self, bean_id: int) -> int:
+        body = self.ok(self.api.post("/api/ai-suggestion", json={"bean_id": bean_id}))
+        return int(body["recommendation_id"])
+
+    def test_a_shot_keeps_both_proposals_and_what_was_set(self) -> None:
         self.make_setup()
         bean_id = self._coffee("Kochere", "Light", "20")
-        rec_id = self.ok(
-            self.api.post("/api/ai-suggestion", json={"bean_id": bean_id})
+        engine_id = self.ok(
+            self.api.post("/api/recommendation", json={"bean_id": bean_id})
         )["recommendation_id"]
-        self.log_shot({"bean_id": bean_id}, actual_grind="30", recommendation_id=rec_id)
-        with SessionLocal() as db:
-            row = db.get(Recommendation, rec_id)
-            assert row is not None
-            self.assertEqual((row.source, row.llm_model), ("ai", "stub-model"))
-            linked = db.query(DialInLog).filter_by(recommendation_id=rec_id).one()
-            self.assertEqual(linked.bean_id, bean_id)
+        ai_id = self._ask(bean_id)
+        self.log_shot(
+            {"bean_id": bean_id},
+            actual_grind="27",
+            recommendation_id=engine_id,
+            ai_recommendation_id=ai_id,
+        )
+        log, engine, ai = self._last_shot()
+        self.assertEqual(float(log.grind_clicks), 27)
+        self.assertEqual((engine.id, engine.source), (engine_id, "engine"))
+        self.assertEqual((ai.id, ai.source), (ai_id, "ai"))
+        self.assertTrue(ai.inputs_json["shown"])
+
+    def test_a_card_the_page_forgot_still_counts_as_seen(self) -> None:
+        self.make_setup()
+        bean_id = self._coffee("Kochere", "Light", "20")
+        ai_id = self._ask(bean_id)
+        self.log_shot({"bean_id": bean_id})
+        self.assertEqual(self._last_shot()[2].id, ai_id)
+        # Used up: the next shot gets its own, made without being seen.
+        self.log_shot({"bean_id": bean_id})
+        ai = self._last_shot()[2]
+        self.assertNotEqual(ai.id, ai_id)
+        self.assertFalse(ai.inputs_json["shown"])
+        unseen_id = ai.id
+        self.log_shot({"bean_id": bean_id})
+        self.assertNotEqual(self._last_shot()[2].id, unseen_id)
+
+    def test_an_unasked_ai_is_not_told_the_shot_it_is_compared_on(self) -> None:
+        self.make_setup()
+        bean_id = self._coffee("Kochere", "Light", "20")
+        self.log_shot({"bean_id": bean_id}, actual_grind="33")
+        grinds = [s["grind"] for s in self.facts["shots_of_this_coffee"]]
+        self.assertEqual(grinds, [20])
+
+    def test_a_scanned_bags_first_shot_keeps_the_engines_recipe(self) -> None:
+        self.make_setup()
+        scanned = self.scan()
+        self.assertIsNotNone(scanned["recommendation_id"])
+        self.log_shot(
+            scanned["coffee_data"], recommendation_id=scanned["recommendation_id"]
+        )
+        log, engine, ai = self._last_shot()
+        self.assertEqual(engine.id, scanned["recommendation_id"])
+        self.assertEqual((engine.bean_id, ai.bean_id), (log.bean_id, log.bean_id))
+
+    def test_a_failing_ai_never_costs_the_shot(self) -> None:
+        self.make_setup()
+        with patch("core.ai_facts.suggest_shot", side_effect=SuggestionError("nope")):
+            self._coffee("Kochere", "Light", "20")
+        log, _, ai = self._last_shot()
+        self.assertEqual(float(log.grind_clicks), 20)
+        self.assertIsNone(ai)
+
+    def test_a_brewed_coffee_with_both_links_can_be_deleted(self) -> None:
+        self.make_setup()
+        bean_id = self._coffee("Kochere", "Light", "20")
+        self.ok(self.api.delete(f"/api/logs/{bean_id}"))
+
+    def test_a_setup_that_only_scanned_a_bag_can_be_deleted(self) -> None:
+        self.make_setup()
+        setup = self.make_setup()
+        self.scan()
+        self.ok(self.api.delete(f"/api/setups/{setup['id']}"))
 
     def test_no_usable_answer_is_a_503_and_stores_nothing(self) -> None:
         self.make_setup()
@@ -196,11 +275,20 @@ class TestTheTally(unittest.TestCase):
         from test_backtest_cli import run_cli
 
         seeded = Seeded()
-        for source, clicks in (("engine", 20), ("ai", 25)):
-            rec = seeded.add_recommendation(source=source, grind_clicks=clicks)
-            seeded.add_shot(recommendation_id=rec, taste_axis="balanced", rating=4)
+        engine = seeded.add_recommendation(source="engine", grind_clicks=20)
+        for shown, clicks in ((True, 25), (False, 20)):
+            ai = seeded.add_recommendation(
+                source="ai", grind_clicks=clicks, inputs_json={"shown": shown}
+            )
+            seeded.add_shot(
+                recommendation_id=engine if shown else None,
+                ai_recommendation_id=ai,
+                taste_axis="balanced",
+                rating=4,
+            )
         _, out = run_cli("--owner", seeded.owner)
         self.assertIn("ai      linked 1, followed 0", out)
+        self.assertIn("ai (unseen) linked 1, followed 1", out)
         self.assertIn("engine  linked 1, followed 1, tasted right 1", out)
 
 

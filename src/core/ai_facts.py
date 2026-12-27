@@ -7,12 +7,14 @@ own data; nothing about the owner is included.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ai.suggestion import ShotSuggestion
+from ai.suggestion import ShotSuggestion, suggest_shot
+from database.database import SessionLocal
 from database.models import (
     Bean,
     BrewSetup,
@@ -22,7 +24,9 @@ from database.models import (
     as_float,
 )
 
-from .engine import ENGINE_VERSION
+from .engine import ENGINE_VERSION, grinder_caps, machine_caps
+
+logger = logging.getLogger("wcda.ai")
 
 MAX_OWN_SHOTS = 20
 MAX_SIMILAR_COFFEES = 4
@@ -180,8 +184,14 @@ def persist_suggestion(
     bean: Bean,
     suggestion: ShotSuggestion,
     model: str,
+    *,
+    shown: bool = True,
 ) -> int:
-    """Store the proposal so the shot that follows it can be linked to it."""
+    """Store the proposal so the next shot can be linked to it.
+
+    ``shown`` is False when it was made after the pull and nobody saw it: such a
+    proposal can agree with a shot but cannot have influenced it.
+    """
     row = Recommendation(
         owner=owner,
         source="ai",
@@ -196,6 +206,7 @@ def persist_suggestion(
         inputs_json={
             "target_time_lo_s": suggestion.target_time_lo_s,
             "confidence": suggestion.confidence,
+            "shown": shown,
         },
         rationale_text=suggestion.why,
         llm_model=model,
@@ -204,3 +215,34 @@ def persist_suggestion(
     db.commit()
     db.refresh(row)
     return row.id
+
+
+def record_unseen_suggestion(
+    owner: str, setup_id: int, log_id: int, facts: dict[str, Any]
+) -> None:
+    """Ask the AI about a shot logged without its card, and link the answer.
+
+    Runs after the response, so nobody waits for it. ``facts`` were collected
+    before the shot was stored: the model must not be shown the result it is
+    being compared on. A failure costs this one comparison and nothing else.
+    """
+    with SessionLocal() as db:
+        try:
+            log = db.get(DialInLog, log_id)
+            setup = db.get(BrewSetup, setup_id)
+            if log is None or setup is None:
+                return
+            grinder, machine = grinder_caps(setup.grinder), machine_caps(setup.machine)
+            db.rollback()  # no transaction held open across the model call
+            suggestion, model = suggest_shot(facts, grinder, machine)
+            log = db.get(DialInLog, log_id)
+            if log is None:
+                return
+            rec_id = persist_suggestion(
+                db, owner, setup, log.bean, suggestion, model, shown=False
+            )
+            log.ai_recommendation_id = rec_id
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning("no AI proposal stored for shot %s: %s", log_id, exc)

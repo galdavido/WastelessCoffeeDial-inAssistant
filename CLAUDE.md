@@ -210,8 +210,18 @@ The commands are in README's "Tests and checks".
   `POST /api/ai-suggestion`): there the model picks the numbers, checked only
   against the hardware. It never sees the engine's recipe and is never merged into
   it; its rows are `recommendations.source = 'ai'`. `WCDA_AI_SUGGESTION` turns it
-  on, in `compose.yaml` only, so it is absent from prod. `wcda-backtest` tallies
-  the shots that followed each.
+  on, in `compose.yaml` only, so it is absent from prod. Every
+  shot stores both proposals (`recommendation_id`, `ai_recommendation_id`) beside
+  what was set; if the card was not asked for, the AI is asked after the save, from
+  the facts as they were before the shot (`inputs_json.shown = false`).
+  `wcda-backtest` tallies both.
+- **The nightly bean lookup never overwrites and never trusts the model**
+  (`core/bean_lookup.py`, `ai/web_lookup.py`; dev only, `WCDA_BEAN_LOOKUP`). It
+  fills only an unknown roast level or process. The local model points at a
+  phrase; code checks it is on the page and maps it to a fixed label, and the
+  roaster's own site or two agreeing shops must state it. `beans.looked_up` keeps
+  the page. Gemini's `google_search` tool returned 429 on every model under this
+  project's key (2026-12-27), which is why it is self-hosted.
 - **Response models forbid unknown keys and require every field**, so a
   serializer key missing from its model in `api_schemas.py` is a 500
   (`ResponseValidationError` names the field), not a silently dropped field.

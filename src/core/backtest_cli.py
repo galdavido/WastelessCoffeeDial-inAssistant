@@ -57,17 +57,29 @@ def comparison_models(caps: GrinderCaps) -> list[TimeModel]:
 
 
 def linked_outcomes(db: Session, owner: str, setup_id: int) -> list[Outcome]:
-    """Every shot on this setup that was logged against a recommendation."""
-    rows = db.execute(
-        select(DialInLog, Bean, Recommendation.source, Recommendation.grind_clicks)
-        .join(Bean, DialInLog.bean_id == Bean.id)
-        .join(Recommendation, DialInLog.recommendation_id == Recommendation.id)
-        .where(DialInLog.owner == owner, DialInLog.setup_id == setup_id)
-    ).tuples()
-    return [
-        Outcome(source, as_float(clicks), to_shot_record(log, bean))
-        for log, bean, source, clicks in rows
-    ]
+    """Every shot on this setup beside each proposal stored for it.
+
+    A shot can appear for the engine and for the AI. An AI proposal nobody saw
+    is counted apart: it can match a shot but cannot have led to it.
+    """
+    found: list[Outcome] = []
+    for link in (DialInLog.recommendation_id, DialInLog.ai_recommendation_id):
+        rows = db.execute(
+            select(DialInLog, Bean, Recommendation)
+            .join(Bean, DialInLog.bean_id == Bean.id)
+            .join(Recommendation, link == Recommendation.id)
+            .where(DialInLog.owner == owner, DialInLog.setup_id == setup_id)
+        ).tuples()
+        for log, bean, rec in rows:
+            unseen = (rec.inputs_json or {}).get("shown") is False
+            found.append(
+                Outcome(
+                    f"{rec.source} (unseen)" if unseen else rec.source,
+                    as_float(rec.grind_clicks),
+                    to_shot_record(log, bean),
+                )
+            )
+    return found
 
 
 def run(

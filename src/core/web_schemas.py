@@ -34,7 +34,10 @@ class FeedbackRequest(BaseModel):
     # part of time_s -- see docs/science.md#preinfusion.
     preinfusion_s: float | None = None
     pause_s: float | None = None
+    # What was on screen when the shot was pulled: the engine's recipe and, if
+    # it was asked for, the AI's. Both are stored; neither is "the one followed".
     recommendation_id: int | None = None
+    ai_recommendation_id: int | None = None
 
 
 class RecommendationRequest(BaseModel):

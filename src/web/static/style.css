@@ -1309,6 +1309,10 @@ select.input { background-image: none; }
 
 /* The prose that reads the chart out loud. Keyed to the warn hue because it
    is nearly always reporting a guardrail. */
+.lookup-sources { margin-top: 4px; font-size: 12.5px; color: var(--text-2); }
+.lookup-sources span { display: block; }
+.lookup-sources a { color: var(--accent); }
+
 /* The use-less-coffee suggestion: a printed aside, keyed in the accent
    rather than --bad, because it is an opportunity, not a fault. */
 .rec-suggestion {

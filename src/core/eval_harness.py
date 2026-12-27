@@ -96,7 +96,8 @@ class Outcome:
 def outcome_table(outcomes: Sequence[Outcome], step_clicks: float = 1.0) -> str:
     """Engine and AI side by side: how the shots that followed them tasted.
 
-    "Followed" means pulled within one grinder step of the proposal. Counts
+    "Followed" means pulled within one grinder step of the proposal, whether or
+    not that was the intention; one shot can match both sources. Counts
     come first because they are small: this is a tally, not a verdict.
     """
     lines = ["Shots that followed a recommendation:"]

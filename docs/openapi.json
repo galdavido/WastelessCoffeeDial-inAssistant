@@ -649,6 +649,13 @@
             "title": "Logs Count",
             "type": "integer"
           },
+          "looked_up": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Looked Up",
+            "type": "object"
+          },
           "origin": {
             "title": "Origin",
             "type": "string"
@@ -685,6 +692,7 @@
           "process",
           "roast_level",
           "roast_date",
+          "looked_up",
           "last_brewed_at",
           "logs_count",
           "latest_log"
@@ -1153,6 +1161,17 @@
               }
             ],
             "title": "Actual Grind"
+          },
+          "ai_recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Recommendation Id"
           },
           "astringent": {
             "anyOf": [

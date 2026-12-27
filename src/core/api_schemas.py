@@ -265,6 +265,8 @@ class CoffeeEntryOut(_Strict):
     process: str
     roast_level: str
     roast_date: str | None
+    # {field: page} for values the nightly lookup found, not the bag or the user.
+    looked_up: dict[str, str]
     last_brewed_at: str | None
     logs_count: int
     latest_log: LatestLogOut | None
