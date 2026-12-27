@@ -6,9 +6,16 @@ import os
 import smtplib
 import ssl
 import unittest
+from typing import Any
 from unittest.mock import MagicMock, patch
 
-from core.mailer import MailError, Purpose, send_code, warn_if_logging_codes
+from core.mailer import (
+    MailError,
+    Purpose,
+    send_code,
+    send_report,
+    warn_if_logging_codes,
+)
 
 _ENV = {
     "WCDA_SMTP_HOST": "mail.test",
@@ -127,6 +134,71 @@ class TestTheLog(MailerTestCase):
             self.plain.assert_not_called()
             with self.assertLogs("wcda.mail", "WARNING"):
                 warn_if_logging_codes()
+
+
+class TestReports(MailerTestCase):
+    def report(self, text: str = "It broke") -> Any:
+        """Send one; the message that went out."""
+        send_report(
+            "owner@example.com", _TO, text, "Version: 62", [b"\xff1", b"\xff2"], "r-1"
+        )
+        if not self.server.send_message.called:
+            return None
+        self.assertEqual(
+            self.server.send_message.call_args.kwargs["to_addrs"], ["owner@example.com"]
+        )
+        return self.server.send_message.call_args.args[0]
+
+    def test_a_report_can_be_answered(self) -> None:
+        message = self.report("It broke\nagain")
+        self.assertEqual(message["To"], "owner@example.com")
+        self.assertEqual(message["Reply-To"], _TO)
+        self.assertEqual(message["From"], _ENV["WCDA_MAIL_FROM"])
+        self.assertEqual(message["Subject"], "Barista AI report: It broke")
+        self.assertEqual(
+            message.get_body().get_content(),
+            "It broke\nagain\n\n---\nVersion: 62\n\nReport r-1\n",
+        )
+        pictures = [
+            (part.get_filename(), part.get_content_type(), part.get_content())
+            for part in message.iter_attachments()
+        ]
+        self.assertEqual(
+            pictures,
+            [
+                ("screenshot-1.jpg", "image/jpeg", b"\xff1"),
+                ("screenshot-2.jpg", "image/jpeg", b"\xff2"),
+            ],
+        )
+
+    def test_the_subject_is_always_one_short_line(self) -> None:
+        message = self.report("\n\n  a\r\nBcc: x@y.z")
+        self.assertEqual(message["Subject"], "Barista AI report: a")
+        self.assertIsNone(message["Bcc"])
+        subject = self.report("long " * 100)["Subject"]
+        self.assertLessEqual(len(subject.removeprefix("Barista AI report: ")), 60)
+
+    def test_a_failure_names_nobody(self) -> None:
+        self.server.send_message.side_effect = smtplib.SMTPDataError(550, _TO.encode())
+        with (
+            self.assertLogs("wcda.mail") as logs,
+            self.assertRaises(MailError) as ctx,
+        ):
+            self.report()
+        for text in (str(ctx.exception), *logs.output):
+            for private in (_TO, "owner@example.com", "It broke"):
+                self.assertNotIn(private, text)
+
+    def test_log_mode_says_only_that_there_is_one(self) -> None:
+        with (
+            patch.dict(os.environ, {"WCDA_MAIL": "log"}),
+            self.assertLogs("wcda.mail") as logs,
+        ):
+            self.assertIsNone(self.report())
+        self.plain.assert_not_called()
+        self.assertIn("r-1", logs.output[0])
+        for private in (_TO, "owner@example.com", "It broke"):
+            self.assertNotIn(private, logs.output[0])
 
 
 if __name__ == "__main__":
