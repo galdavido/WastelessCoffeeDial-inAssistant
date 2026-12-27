@@ -14,6 +14,7 @@ from core.admin_db import admin_enabled, warn_if_half_configured
 from core.admin_routes import register_admin_routes
 from core.auth import auth_mode, check_auth_config, warn_if_misconfigured
 from core.bean_lookup import start_nightly
+from core.body_limit import BodyLimit
 from core.bug_reports import warn_if_reports_go_nowhere
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
 from core.housekeeping import start_housekeeping
@@ -97,6 +98,7 @@ app = FastAPI(
     title="Wasteless Coffee Dial-in Assistant", lifespan=lifespan, openapi_url=None
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BodyLimit)
 install_request_ids(app)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 register_routes(app)

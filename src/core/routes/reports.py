@@ -18,17 +18,16 @@ from ..api_schemas import StatusOut
 from ..auth import get_owner
 from ..bug_reports import (
     MAX_SCREENSHOTS,
-    BadScreenshot,
     NotStored,
     NotYourReport,
     TooManyReports,
     check_room,
-    clean_screenshot,
     mail_report,
     reports_to,
     store_report,
 )
 from ..db_session import get_db
+from ..pictures import BadPicture, clean_jpeg
 from ..web_schemas import BugReportInput
 
 
@@ -40,6 +39,7 @@ def _reporting_only() -> None:
 router = APIRouter(dependencies=[Depends(_reporting_only)])
 
 _MAX_BYTES = 8 * 1024 * 1024
+_MAX_SIDE = 2000
 
 
 def _screenshot(file: UploadFile) -> bytes:
@@ -47,8 +47,8 @@ def _screenshot(file: UploadFile) -> bytes:
     if len(content) > _MAX_BYTES:
         raise HTTPException(status_code=413, detail="A screenshot can be at most 8 MB.")
     try:
-        return clean_screenshot(content)
-    except BadScreenshot as exc:
+        return clean_jpeg(content, _MAX_SIDE)
+    except BadPicture as exc:
         raise HTTPException(
             status_code=400, detail="Screenshots must be JPEG, PNG or WebP pictures."
         ) from exc
