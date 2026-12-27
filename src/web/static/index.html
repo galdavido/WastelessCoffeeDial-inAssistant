@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=62" />
+  <link rel="stylesheet" href="/static/style.css?v=67" />
 </head>
 <body>
   <div id="app">
@@ -84,6 +84,8 @@
             </label>
             <input type="file" id="file-input" accept="image/*" capture="environment" class="file-input-hidden" />
           </div>
+          <!-- Accounts mode only -->
+          <p class="scan-notice" id="scan-notice" hidden>Google's AI reads the photo, and writes the explanations from your coffees and shots.</p>
 
           <div class="install-hint" id="install-hint" hidden>
             <strong>iPhone install tip:</strong> in Safari, tap Share then Add to Home Screen.
@@ -244,8 +246,8 @@
       <section class="tab-panel" id="tab-settings">
         <div class="settings-scroll">
 
-          <!-- Only shown on the shared (Tailscale) instance; on a single-user
-               instance there is no identity worth reporting. -->
+          <!-- Hidden on a single-user instance, where there is no identity worth
+               reporting. The buttons are for accounts mode only. -->
           <div class="settings-group" id="account-group" hidden>
             <h2 class="settings-heading">Account</h2>
             <div class="setting-card">
@@ -261,6 +263,12 @@
               <p class="field-hint">
                 Your coffees, shots and setups are private to this account.
               </p>
+              <div class="account-actions" id="account-actions" hidden>
+                <button class="btn btn-sm btn-ghost btn-block" id="btn-export">Download my data</button>
+                <a id="export-link" href="/api/account/export" download="barista-ai-data.zip" hidden></a>
+                <button class="btn btn-sm btn-ghost btn-block" id="btn-sign-out">Sign out</button>
+                <button class="btn btn-sm btn-ghost btn-block" id="btn-delete-account">Delete account…</button>
+              </div>
             </div>
           </div>
 
@@ -328,6 +336,15 @@
             </div>
           </div>
 
+          <!-- Shown only where the server takes reports. -->
+          <div class="settings-group" id="report-group" hidden>
+            <h2 class="settings-heading">Help</h2>
+            <div class="setting-card">
+              <p class="setting-card-note">Something wrong or confusing? Tell us.</p>
+              <button class="btn btn-sm btn-ghost btn-block" id="btn-report">Report a problem</button>
+            </div>
+          </div>
+
         </div>
       </section>
 
@@ -360,6 +377,62 @@
     </nav>
 
   </div><!-- #app -->
+
+  <!-- Signing in, in accounts mode only. It covers the app instead of replacing
+       it, so a half-entered shot is still there afterwards. -->
+  <div class="signin hidden" id="signin" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+    <div class="signin-inner">
+      <span class="signin-brand">Barista AI</span>
+      <form id="signin-email-form" class="signin-form">
+        <h2 class="signin-title" id="signin-title">Sign in with your e-mail</h2>
+        <p class="dialog-hint">We send you a code, so there is no password. New here? The same form makes your account.</p>
+        <label class="field">
+          <span class="field-label">E-mail address</span>
+          <input class="input" id="signin-email" type="email" autocomplete="email" placeholder="you@example.com" required />
+        </label>
+        <p class="form-error" id="signin-email-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" id="btn-signin-send" type="submit">Send code</button>
+      </form>
+      <form id="signin-code-form" class="signin-form" hidden>
+        <h2 class="signin-title">Check your mail</h2>
+        <p class="dialog-hint">We sent a code to <strong id="signin-sent-to"></strong>. It works for 10 minutes.</p>
+        <p class="dialog-hint">Nothing came? Look in the spam folder. This app is by invitation, so if you have not been invited, ask whoever sent you the link.</p>
+        <label class="field">
+          <span class="field-label">Code</span>
+          <input class="input input-code" id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" required />
+        </label>
+        <p class="form-error" id="signin-code-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" id="btn-signin-verify" type="submit">Sign in</button>
+        <div class="signin-more">
+          <button class="btn btn-sm btn-ghost" id="btn-signin-resend" type="button">Send again</button>
+          <button class="btn btn-sm btn-ghost" id="btn-signin-change" type="button">Change address</button>
+        </div>
+      </form>
+      <a class="signin-contact" id="signin-contact" hidden>Can't sign in?</a>
+    </div>
+  </div>
+
+  <div class="dialog-overlay hidden" id="delete-account-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Delete your account?</h3>
+        <p class="dialog-sub">This cannot be undone.</p>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-hint">Your coffees, shots, recipes, bag photos, setups, equipment and settings are deleted at once, and you are signed out everywhere.</p>
+        <button class="btn btn-sm btn-ghost btn-block" id="btn-delete-export">Download my data first</button>
+        <label class="field" id="delete-code-field" hidden>
+          <span class="field-label">Code from the e-mail we just sent</span>
+          <input class="input input-code" id="delete-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" />
+        </label>
+        <p class="form-error" id="delete-error" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="btn-close-delete">Keep my account</button>
+        <button class="btn btn-primary" id="btn-delete-confirm">E-mail me a code</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Switch brew setup. Two taps from anywhere, because a grind number is
        only meaningful for one setup. -->
@@ -478,6 +551,18 @@
         <div class="timer-tools">
           <button class="btn btn-sm btn-ghost" id="btn-timer-skip" type="button">Skip to the pull</button>
           <button class="btn btn-sm btn-ghost" id="btn-timer-reset" type="button">Reset</button>
+        </div>
+        <!-- Experimental: sound.js times the pump by ear, beside the taps. -->
+        <div class="sound-panel" id="sound-panel" hidden>
+          <label class="field field-inline">
+            <input type="checkbox" id="sound-on" />
+            <span class="field-label">Listen to the machine too</span>
+          </label>
+          <p class="dialog-hint" id="sound-status" role="status"></p>
+          <div class="timer-tools">
+            <button class="btn btn-sm btn-ghost" id="btn-sound-teach" type="button">Teach it the pump</button>
+            <button class="btn btn-sm btn-ghost" id="btn-sound-compare" type="button">Compare</button>
+          </div>
         </div>
       </section>
 
@@ -778,6 +863,76 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=62"></script>
+  <!-- Teaching the sound timer what this machine's pump sounds like -->
+  <div class="dialog-overlay hidden" id="sound-teach-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Teach it the pump</h3>
+        <p class="dialog-sub">The sound is analysed on this phone and never recorded or sent.</p>
+      </div>
+      <div class="dialog-body">
+        <p id="sound-teach-text" role="status"></p>
+        <p class="sound-live" id="sound-teach-live"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-sound-record" type="button">Record the quiet</button>
+        <button class="btn btn-ghost" id="btn-sound-teach-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dialog-overlay hidden" id="sound-compare-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Taps against sound</h3>
+        <p class="dialog-sub" id="sound-summary"></p>
+      </div>
+      <div class="dialog-body">
+        <table class="sound-table" id="sound-table">
+          <thead>
+            <tr><td></td><th colspan="3" scope="colgroup">Pre-infusion (s)</th><th colspan="3" scope="colgroup">Shot (s)</th></tr>
+            <tr><td></td><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th></tr>
+          </thead>
+          <tbody id="sound-rows"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="btn-sound-copy" type="button">Copy the measurements</button>
+        <button class="btn btn-ghost" id="btn-sound-clear" type="button">Start over</button>
+        <button class="btn btn-ghost" id="btn-sound-compare-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Last, so that it opens above whatever dialog the problem is in. -->
+  <div class="dialog-overlay hidden" id="report-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Report a problem</h3>
+        <p class="dialog-sub" id="report-reply"></p>
+      </div>
+      <div class="dialog-body">
+        <label class="field">
+          <span class="field-label">What happened?</span>
+          <textarea class="input" id="report-text" rows="4" maxlength="4000" autocomplete="off" placeholder="What did you do, and what did you expect?"></textarea>
+        </label>
+        <div class="report-shots" id="report-shots"></div>
+        <button class="btn btn-sm btn-ghost btn-block" id="btn-report-add" type="button">Add screenshot</button>
+        <input type="file" id="report-files" accept="image/jpeg,image/png,image/webp" multiple hidden />
+        <details class="report-more" id="report-more">
+          <summary>What else is sent</summary>
+          <pre class="report-details" id="report-details"></pre>
+        </details>
+        <p class="form-error" id="report-error" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-report-send">Send</button>
+        <button class="btn btn-ghost" id="btn-report-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/sound.js?v=67"></script>
+  <script src="/static/app.js?v=67"></script>
 </body>
 </html>

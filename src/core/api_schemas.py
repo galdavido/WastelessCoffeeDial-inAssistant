@@ -398,13 +398,28 @@ class DoseSavedOut(_Strict):
 # --- Meta -------------------------------------------------------------------
 
 
+class CodeSentOut(_Strict):
+    # Sent back with the code, which works only together with it.
+    challenge_id: str
+
+
 class VersionOut(_Strict):
     asset_version: int | None
     engine_version: str
     # Whether the experimental AI card is switched on here.
     ai_suggestion: bool
+    # Whether the experimental sound timer is switched on here.
+    sound_timer: bool
+    # So a signed-out page knows whether it can offer to sign in.
+    auth_mode: str
+    # Whether problems can be reported from inside the app here.
+    bug_reports: bool
+    # Whom to write to when signing in does not work.
+    contact_email: str | None
 
 
 class WhoamiOut(_Strict):
     owner: str
     auth_mode: str
+    # Only in accounts mode.
+    email: str | None

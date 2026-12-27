@@ -34,15 +34,21 @@ none of them hold "where are we in this job."
 The tree is in README's "Project layout"; what it does not say:
 
 - `src/core/routes/` — one `APIRouter` per area: `meta` (shell, health,
-  version, whoami), `recipe` (scan, recommendation, feedback, photos),
-  `coffees` (library + shot history), `gear` (equipment, setups, settings).
-  `common.py` holds `STATIC_DIR`, `uploads_dir()` and the request-scoped
-  `active_setup` dependency.
+  version, whoami), `account` (sign-in, export, deletion), `recipe` (scan, recommendation, feedback, photos),
+  `coffees` (library + shot history), `gear` (equipment, setups, settings),
+  `reports` (bug reports, accounts mode only).
+  `common.py` holds `STATIC_DIR` and the request-scoped `active_setup`
+  dependency.
 - `src/core/` — `web_server.py` (entry), `web_schemas.py` (request models),
   `api_schemas.py` (response models), `openapi_export.py` (writes
   `docs/openapi.json`), the route helpers
-  (`parsing.py`, `beans.py`, `setups.py`, `shots.py`), `auth.py`, DB
-  bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
+  (`parsing.py`, `beans.py`, `setups.py`, `shots.py`), `auth.py` (the three
+  modes), accounts mode's `accounts.py`, `auth_codes.py`, `mailer.py`,
+  `account_data.py`, `bug_reports.py`, `housekeeping.py`, `ai_budget.py` (AI
+  uses a day) and `body_limit.py`, `pictures.py` (every uploaded picture goes
+  through it, one at a time), `request_id.py` (the id a report shares
+  with the log), `uploads.py` (whose each photo is),
+  DB bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
   → `calibration.py` → `next_step.py` (best-recipe memory, then the correction)
   → `brewing.py` (pure, no DB) → rationale. `taste.py` (pure) pools the tastings
   of one recipe and learns how consistent the taster is; `next_step.py` uses it.
@@ -57,7 +63,7 @@ The tree is in README's "Project layout"; what it does not say:
   the model fallback chain, the time budgets and the shared `json_config()`.
 - `src/database/` — SQLAlchemy 2.0 models + engine (the one place `.env` is
   loaded).
-- `src/web/static/` — the PWA: `index.html`, `app.js`, `style.css`, `sw.js`.
+- `src/web/static/` — the PWA: `index.html`, `app.js`, `sound.js`, `style.css`, `sw.js`.
 - `migrations/` — Alembic. `tests/` — pytest; the support files beside the
   tests are `_sim.py` (physics simulator, a test fixture), `_fixtures.py` (the
   shared K6 grinder and 18 g basket machine) and `_db.py` (real-Postgres test
@@ -88,6 +94,18 @@ up are in README's "Run it".
 - Host-side Tailscale setup (Serve, the ACL that keeps shared friends off this
   box's other services, inviting people, claiming pre-multi-user rows):
   **`docs/tailscale-setup.md`**.
+- **Accounts mode (`WCDA_AUTH_MODE=accounts`) is for invited friends, over a
+  public link.** `WCDA_INVITED_EMAILS` says who may sign in, and startup stops
+  without it. `compose.invited.yaml` is the real stack: port **`8085`**, loopback
+  only, settings in `.env.invited`, real data once friends use it; see
+  `docs/invited-setup.md`. **Only port 10000 may ever be on Funnel**: 443 and
+  8443 are the friends' and the dev instance, and must stay tailnet only.
+  `compose.accounts.yaml` is the try-out stack: port **`8084`**, own
+  volumes, throwaway data. **Never switch dev to it**: the history belongs to
+  `owner` and would seem to vanish. Export, deletion and the photo sweep exist
+  in this mode only, so they cannot reach the dev or friends data. A new table
+  with an `owner` column must be added to `account_data.purge_owner`;
+  `tests/test_account_data.py` fails until it is.
 - **Admin dashboard (dev only):** `/admin` on 8082 reads the **prod** database
   live through a `SELECT`-only role (create it once with
   `scripts/create_readonly_role.sql`). It is mounted only when both
@@ -203,6 +221,12 @@ The commands are in README's "Tests and checks".
   parameterised siblings — e.g. `PUT /api/setups/active` must come before
   `PUT /api/setups/{setup_id}` in `routes/gear.py`, or `"active"` is parsed
   as a setup id.
+- **A bag photo has an owner in every mode** (`uploads`, migration 0015).
+  `/api/log-images/` answers 404 to anyone else, and a shot can only attach
+  the caller's own photo.
+- **In `app.js`, call the API through `apiFetch`, not `fetch`**: it is what
+  asks to sign in again when a session has ended, then repeats the request. A
+  test enforces it.
 - **Every number comes from the engine.** Doses, grinds, yields and
   temperatures are decided in `core/` and returned as `recipe`; the browser
   only displays them, and Gemini's prose is checked against them
@@ -216,6 +240,10 @@ The commands are in README's "Tests and checks".
   what was set; if the card was not asked for, the AI is asked after the save, from
   the facts as they were before the shot (`inputs_json.shown = false`).
   `wcda-backtest` tallies both.
+- **The sound timer only watches** (`static/sound.js`, `WCDA_SOUND_TIMER`, dev
+  only). It hears the pump go on-off-on-off and times it beside the taps; the taps
+  are what is logged. Audio, the learned spectrum and the comparisons stay in the
+  phone's `localStorage`. The flag also opens `microphone` in Permissions-Policy.
 - **The nightly bean lookup never overwrites and never trusts the model**
   (`core/bean_lookup.py`, `ai/web_lookup.py`; dev only, `WCDA_BEAN_LOOKUP`). It
   fills only an unknown roast level or process. The local model points at a

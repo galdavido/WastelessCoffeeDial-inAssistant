@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import io
 import json
 from typing import Any
 
 from google import genai
 from google.genai import types
-from PIL import Image
 from pydantic import BaseModel
 
 from ai.model_selection import (
@@ -18,6 +16,10 @@ from ai.model_selection import (
     resolve_budget_s,
     try_model_candidates,
 )
+from core.pictures import BadPicture, clean_jpeg
+
+# Above a 12 MP phone photo, so an ordinary one keeps every detail.
+_MAX_SIDE = 4096
 
 
 class VisionError(Exception):
@@ -64,11 +66,11 @@ def analyze_coffee_bag(image: bytes) -> dict[str, Any]:
     than through module state: routes run on a thread pool, so a shared
     "last error" could hand one user's failure to another's scan.
     """
-    # Decoding locally is the validation: a file Pillow cannot open never
+    # Decoding locally is the validation: a file that cannot be read never
     # costs a Gemini call.
     try:
-        photo = Image.open(io.BytesIO(image)).convert("RGB")
-    except Exception as exc:
+        photo = clean_jpeg(image, _MAX_SIDE, quality=92)
+    except BadPicture as exc:
         raise VisionError(f"Failed to read image: {exc}") from exc
 
     try:
@@ -83,7 +85,10 @@ def analyze_coffee_bag(image: bytes) -> dict[str, Any]:
 
     prompt = _build_prompt()
     parsed_payload: dict[str, Any] | None = None
-    contents: list[types.ContentUnionDict] = [prompt, photo]
+    contents: list[types.ContentUnionDict] = [
+        prompt,
+        types.Part.from_bytes(data=photo, mime_type="image/jpeg"),
+    ]
 
     def call_model(model_name: str) -> Any:
         return client.models.generate_content(
