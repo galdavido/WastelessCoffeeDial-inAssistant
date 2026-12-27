@@ -42,6 +42,7 @@ DEFAULT_OWNER = "owner"
 AUTH_MODES = frozenset({"single", "tailscale", "accounts"})
 _MIN_SECRET_CHARS = 32
 DEFAULT_MAIL_DAILY_CAP = 200
+DEFAULT_AI_DAILY_CAP = 300
 
 # Header set by `tailscale serve` from the authenticated tailnet identity.
 _IDENTITY_HEADER = "Tailscale-User-Login"
@@ -56,6 +57,11 @@ def auth_mode() -> str:
 def mail_daily_cap() -> int:
     """How many codes the whole server may send in a day."""
     return int(os.getenv("WCDA_MAIL_DAILY_CAP") or DEFAULT_MAIL_DAILY_CAP)
+
+
+def ai_daily_cap() -> int:
+    """How many times a day the whole server may ask the AI in accounts mode."""
+    return int(os.getenv("WCDA_AI_DAILY_CAP") or DEFAULT_AI_DAILY_CAP)
 
 
 def _invited() -> set[str] | None:
@@ -95,12 +101,16 @@ def check_auth_config() -> None:
         os.getenv("WCDA_SMTP_HOST") and os.getenv("WCDA_MAIL_FROM")
     ):
         raise RuntimeError("accounts mode needs WCDA_SMTP_HOST and WCDA_MAIL_FROM")
-    try:
-        cap = mail_daily_cap()
-    except ValueError:
-        cap = 0
-    if cap < 1:
-        raise RuntimeError("WCDA_MAIL_DAILY_CAP must be a whole number above 0")
+    for name, read in (
+        ("WCDA_MAIL_DAILY_CAP", mail_daily_cap),
+        ("WCDA_AI_DAILY_CAP", ai_daily_cap),
+    ):
+        try:
+            cap = read()
+        except ValueError:
+            cap = 0
+        if cap < 1:
+            raise RuntimeError(f"{name} must be a whole number above 0")
     try:
         _invited()
     except ValueError as exc:

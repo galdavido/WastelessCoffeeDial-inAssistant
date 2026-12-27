@@ -3480,6 +3480,7 @@ async function loadVersion() {
     authMode = data.auth_mode ?? null;
     // Early, so a page knows whose it is before a session can end on it.
     if (authMode === 'accounts') loadAccount();
+    $('scan-notice').hidden = authMode !== 'accounts';
     setReporting(data.bug_reports === true);
     showContact(data.contact_email);
     aiEnabled = data.ai_suggestion === true;

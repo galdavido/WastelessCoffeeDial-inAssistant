@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=62" />
+  <link rel="stylesheet" href="/static/style.css?v=64" />
 </head>
 <body>
   <div id="app">
@@ -72,6 +72,8 @@
             </label>
             <input type="file" id="file-input" accept="image/*" capture="environment" class="file-input-hidden" />
           </div>
+          <!-- Accounts mode only -->
+          <p class="scan-notice" id="scan-notice" hidden>Google's AI reads the photo, and writes the explanations from your coffees and shots.</p>
 
           <div class="install-hint" id="install-hint" hidden>
             <strong>iPhone install tip:</strong> in Safari, tap Share then Add to Home Screen.
@@ -850,6 +852,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=62"></script>
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>

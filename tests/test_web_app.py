@@ -345,6 +345,7 @@ class TestRequestIdentity(unittest.TestCase):
             {**secret, **smtp, "WCDA_MAIL": "logg"},
             {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "0"},
             {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "many"},
+            {**secret, **smtp, "WCDA_AI_DAILY_CAP": "0"},
         )
         for env in good:
             with self.subTest(good=env), patch.dict(os.environ, env):
