@@ -1,7 +1,8 @@
 # Taste as a noisy measurement
 
 Short design. Direction and approach (C) chosen in conversation on
-2026-12-27; this document awaits approval.
+2026-12-27. Revised the same day for engine 1.3.0 (PR #17), which added
+best-shot memory and grind experiments; this version awaits approval.
 
 ## Why
 
@@ -9,12 +10,17 @@ Time and yield are measured; taste is an opinion that shifts with what the
 person ate or drank before. The engine already treats time as noisy (the
 deadband), but takes the last taste at face value: one "sour" in the time band
 changes the recipe, and one "balanced" holds a setting whatever the clock said.
-Earlier tastes of the same recipe are ignored.
+Earlier tastes of the same recipe are ignored by the correction.
+
+Engine 1.3.0 leans on single cups more (checked by running it): one 4/5 starts
+a grind experiment; one 5/5 outranks a setting rated 4/5 three times; one sour
+experiment rules that setting out of every later experiment.
 
 ## Goals
 
 - One off moment does not steer the recipe; a clear or repeated signal does.
 - How much one tasting counts is learned from how consistent this person is.
+- The same holds for the 1-5 rating, wherever it picks a setting.
 - Nothing new to fill in.
 
 ## Non-goals
@@ -23,6 +29,7 @@ Earlier tastes of the same recipe are ignored.
 - Asking about context (food, other coffee).
 - Changing the grind-law fit, the time and ratio rules, the taste levers and
   their order, or the pre-infusion comparison.
+- Changing the AI suggestion card or the bean lookup.
 
 ## Approaches
 
@@ -34,7 +41,7 @@ Earlier tastes of the same recipe are ignored.
   person's consistency.** Adapts to the taster. Its weakness is thin data, so
   it starts from a prior that behaves like B and moves away slowly.
 
-## Design
+## Design: taste
 
 ### Which tastings belong together
 
@@ -93,32 +100,95 @@ because agreement on a five-step scale does not prove zero noise.
 | Verdict | Time in band | Time out of band |
 |---|---|---|
 | off | today's taste lever | today's grind correction |
-| confirmed | keep | keep: the cup beats the clock |
+| confirmed | keep, or experiment (below) | keep: the cup beats the clock |
 | promising | "promising, repeat it" | the same |
 | unclear | "not enough to go on, repeat it" | today's grind correction |
 | untasted | as today | as today |
 
 - **A repeat repeats the real recipe**: the last shot's own yield and
-  temperature. Today "keep it" returns the yield to 1:2, so a cup that became
-  good at 1:2.3 is not the one repeated, and repeats would never pool.
+  temperature. 1.3.0 does this at a 5/5 best shot; an unrated good cup at 1:2.3
+  is still sent back to 1:2, and such repeats would never pool.
 - The bitter side uses the "drying" lever when at least half of its bitter-side
   tastings were drying.
 - The sour lever counts as already at the long end within 0.1 of it, matching
   the pooling tolerance.
 - Notes state the count ("sour twice at this recipe"), never a probability.
 
-### Deliberately changed or kept
+## Design: best recipe and experiments
+
+This replaces the single-cup decisions inside `next_step.py`. The memory, the
+one-step experiment and its labels stay.
+
+### Quality of a recipe
+
+Each tasting gives a quality from 1 to 5:
+
+| Tasting | Quality |
+|---|---|
+| tasted right | its rating, or 4 if unrated (as today) |
+| mild complaint | its rating capped at 3, or 3 if unrated |
+| clear complaint: very sour, very bitter, bitter and drying | its rating capped at 2, or 1 if unrated |
+| no taste, rated 1-3 | its rating |
+
+A recipe's true quality has prior N(3.5, 1), with rating noise learned exactly
+like taste noise but separately (start 0.8, weight 8, floor 0.5). Recipe A beats
+B when P(A > B) >= 0.85. Memory groups by the recipe rules above, without the
+14-day limit, so the same grind at 1:2 and at 1:2.3 are two recipes.
+
+### Choosing the best
+
+Candidates are recipes where more than half the tastings were right (as
+today). Start from the most tasted, then the higher mean, then the newer;
+another candidate replaces it only if it beats it. So for a new taster one 5/5
+does not displace two 4/5s, but two 5/5s do. A lone 5/5 is not forgotten: it is
+the next experiment.
+
+### The next step
+
+With a best recipe, first match wins:
+
+1. **Last shot at another recipe.**
+   - Best beats it, or its taste verdict is off: go back to the best.
+   - It ran out of the time band and is not promising or confirmed: go back.
+   - It has used up its tastings (2, or 3 while its estimate is above the
+     best's): go back.
+   - Otherwise: repeat it once more.
+2. **Last shot at the best recipe.**
+   - Taste not confirmed: the verdict table above (repeat, or the taste lever).
+   - Confirmed, and its rated good cups average 4.5 or more: keep it.
+   - Confirmed, last shot rated, ratio and dose unchanged, coffee not
+     degassing: experiment.
+   - Otherwise: keep it.
+
+Without a best recipe the ordinary correction decides, using the verdict table.
+
+### Which experiment
+
+In order: a recipe with a higher estimate than the best that has not yet proved
+it; an untried neighbour one step away (toward the middle of the time band
+first, as today); a tried neighbour that is not ruled out.
+
+A setting is ruled out by a clear complaint, or once it has used up its
+tastings (2, or 3 while its estimate is above the best's). **One mild bad cup
+may send the recipe back but never rules a setting out.** Every setting reaches
+a limit, so the search ends: usually at most 4 cups for the two neighbours.
+
+## Deliberately changed or kept
 
 - Balanced but drying, and drying alone, now need confirmation; today they
   move the grind at once.
 - The limit on going far finer than a setting that worked still accepts one
   good tasting. Requiring confirmation would remove that safety limit from
   most histories, or block repeating a promising finer setting.
-- The history note promises "the setting stays" after one good shot. It is
-  reworded so that it cannot contradict the recipe; `sw.js` and `?v=` move.
+- An experiment usually costs two cups instead of one, and starts only after a
+  confirmed cup.
+- No frontend change: 1.3.0 already dropped the history note's promise that the
+  setting stays.
 
 ## Constraints
 
+- `next_step.corrected_recipe()` stays the one path for both the engine and the
+  backtest.
 - Pure functions in `brewing.py`, standard library only. No migration, no API
   shape change.
 - New constants go in the constants table as `HEURISTIC`, with a new section
@@ -129,11 +199,14 @@ because agreement on a five-step scale does not prove zero noise.
 
 - Tests for each verdict, the taster table, pooling boundaries (ratio,
   temperature, age), sour plus bitter, and repeating a 1:2.3 recipe.
-- Existing tests that expect one mild tasting to act are updated on purpose.
-- The simulator with random taste errors: fewer wrong moves than today, and
-  the number of extra shots to reach the target reported.
-- A before/after comparison on synthetic histories: only taste-driven
-  recommendations and repeat yields or temperatures may differ.
+- Tests for the three 1.3.0 cases under Why, each branch of the next step, and
+  a search that always ends.
+- Existing tests, `test_next_step.py` included, that expect one mild tasting or
+  one rating to act are updated on purpose.
+- The simulator with random taste and rating errors, against 1.3.0: fewer
+  wrong moves, and the number of extra shots to reach the target reported.
+- A before/after comparison on synthetic histories: only taste- or
+  rating-driven recommendations and repeat yields or temperatures may differ.
 
 ## Left to the builder
 
