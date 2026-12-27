@@ -83,6 +83,25 @@ class TestWebAppWiring(unittest.TestCase):
         self.assertEqual(set(bare), allowed)
         self.assertEqual(bare.count("path"), 1, "only apiFetch passes a path on")
 
+    def test_every_failure_can_be_reported(self) -> None:
+        """showError notes what went wrong and offers the report form."""
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertGreater(script.count("showError('"), 10)
+        for mark in ("❌", "⚠️"):
+            self.assertNotIn(f"showToast('{mark}", script)
+
+    def test_the_report_form_is_in_the_page(self) -> None:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        for name in (
+            "report-dialog",
+            "report-text",
+            "report-files",
+            "report-details",
+            "btn-report",
+            "signin-contact",
+        ):
+            self.assertIn(f'id="{name}"', html)
+
     def test_pages_carry_no_inline_styles(self) -> None:
         """The CSP is default-src 'self', so inline styles are silently dropped.
 

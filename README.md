@@ -91,6 +91,8 @@ docker compose -f compose.accounts.yaml logs web | grep "code for"     # the sig
 | `WCDA_MAIL_FROM` | The sender address | — |
 | `WCDA_MAIL_DAILY_CAP` | The most codes the whole server sends in 24 hours | `200` |
 | `WCDA_MAIL` | `log` writes the codes to the log instead; local testing only | `smtp` |
+| `WCDA_REPORTS_TO` | Where bug reports sent from the app are mailed; never shown to anyone. Unset, the app offers no reporting | unset |
+| `WCDA_CONTACT_EMAIL` | The public address behind "Can't sign in?" | unset |
 
 Bring a stack up without naming a service: `up web` starts `web` and its
 dependencies but not `db-backup`, and the nightly dump quietly stops.
