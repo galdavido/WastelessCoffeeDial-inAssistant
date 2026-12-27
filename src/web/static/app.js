@@ -280,7 +280,7 @@ function countDownResend() {
     const left = Math.ceil((until - Date.now()) / 1000);
     button.disabled = left > 0;
     button.textContent = left > 0
-      ? `Send again (0:${String(left % 60).padStart(2, '0')})`
+      ? `Send again (${left} s)`
       : 'Send again';
     if (left <= 0) clearInterval(resendTimer);
   };
@@ -2150,7 +2150,10 @@ on('btn-delete-account', 'click', () => {
 });
 on('btn-delete-export', 'click', () => $('btn-export').click());
 on('btn-close-delete', 'click', () => closeDialog('delete-account-dialog'));
-on('delete-code', 'input', syncDeleteButton);
+on('delete-code', 'input', () => {
+  $('delete-error').textContent = '';
+  syncDeleteButton();
+});
 
 on('btn-delete-confirm', 'click', () => {
   runStep($('btn-delete-confirm'), $('delete-error'), async () => {

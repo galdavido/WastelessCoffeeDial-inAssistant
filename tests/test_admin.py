@@ -300,6 +300,14 @@ class TestComposeHostnamesAreUnambiguous(unittest.TestCase):
         self.assertNotIn("@db:5432", compose)
         self.assertNotIn("POSTGRES_HOST: db\n", compose)
 
+    def test_the_accounts_stack_has_an_alias_of_its_own(self) -> None:
+        compose = (ROOT / "compose.accounts.yaml").read_text(encoding="utf-8")
+        self.assertIn("@wcda-accounts-db:5432", compose)
+        self.assertNotIn("@db:5432", compose)
+        self.assertNotIn("wcda-dev-db", compose)
+        self.assertIn("name: wcda-accounts\n", compose)
+        self.assertIn('"127.0.0.1:8084:8080"', compose)
+
     def test_the_overlay_still_only_touches_web(self) -> None:
         # Attaching db or db-backup to the prod network would put a second
         # `db` on their own network too.

@@ -25,7 +25,7 @@ _ready: bool | None = None
 
 # Hosts and ports that belong to the live stacks (dev owns 5434; ``db`` is a
 # live stack's service name inside the compose network).
-_LIVE_HOSTS = {"wcda-dev-db", "wcda-prod-db-1", "db"}
+_LIVE_HOSTS = {"wcda-dev-db", "wcda-prod-db-1", "wcda-accounts-db", "db"}
 _LIVE_PORTS = {5434}
 
 

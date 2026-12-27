@@ -184,7 +184,7 @@ later deletions applied again, so each deletion logs its account id.
 **Not by switching dev to accounts mode**: the real history belongs to `owner`
 and would seem to vanish. Instead `compose.accounts.yaml` starts a third,
 separate stack: project `wcda-accounts`, own database and volumes, port
-`127.0.0.1:8083`, `WCDA_MAIL=log`. Its database gets a network alias of its
+`127.0.0.1:8084`, `WCDA_MAIL=log`. Its database gets a network alias of its
 own, for the reason CLAUDE.md gives about a bare `db`.
 
 ## Tests
