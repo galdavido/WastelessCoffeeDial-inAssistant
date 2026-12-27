@@ -17,8 +17,8 @@ from datetime import timedelta
 from .brewing import (
     ShotRecord,
     TasteReading,
-    brew_ratio,
     prep_comparable,
+    recipe_ratio,
     taste_offset,
     tasted_right,
     value_of,
@@ -48,7 +48,7 @@ def same_recipe(a: ShotRecord, b: ShotRecord) -> bool:
     """
     if a is b:
         return True
-    ratio_a, ratio_b = brew_ratio(a), brew_ratio(b)
+    ratio_a, ratio_b = recipe_ratio(a), recipe_ratio(b)
     if a.grind_clicks is None or ratio_a is None or ratio_b is None:
         return False
     if (
@@ -167,6 +167,41 @@ def _posterior(
     return Estimate(mean, 1.0 / precision)
 
 
+def _disliked(shot: ShotRecord) -> bool:
+    """Rated low without saying what was wrong."""
+    return taste_score(shot) is None and shot.rating is not None and shot.rating <= 2
+
+
+def _off(scored: Sequence[tuple[ShotRecord, int]], side: int) -> TasteReading:
+    agreeing = [s for s, score in scored if score * side > 0]
+    drying = sum(1 for s in agreeing if s.astringent)
+    return TasteReading(
+        "off",
+        side=side,
+        drying=side > 0 and drying * 2 >= len(agreeing),
+        tastings=len(scored),
+        agreeing=len(agreeing),
+    )
+
+
+def _settle(scored: Sequence[tuple[ShotRecord, int]], balanced: int) -> TasteReading:
+    """The verdict when more cups will not make it any clearer.
+
+    A taste right at the edge of balanced never gets past the probability
+    test, however often it is reported, so after a few cups the majority
+    decides -- unless sour and bitter keep taking turns, which no recipe
+    change answers.
+    """
+    n = len(scored)
+    counts = {side: sum(1 for _, v in scored if v * side > 0) for side in (-1, 1)}
+    side = max(counts, key=lambda s: counts[s])
+    if counts[side] * 2 >= n and counts[side] > 2 * counts[-side]:
+        return _off(scored, side)
+    if balanced * 2 >= n:
+        return TasteReading("confirmed", tastings=n)
+    return TasteReading("scattered", tastings=n)
+
+
 def read_taste(
     last: ShotRecord, history: Sequence[ShotRecord], noise: float
 ) -> TasteReading:
@@ -195,22 +230,21 @@ def read_taste(
     edge, sure = value_of("taste_off_threshold"), value_of("taste_confidence")
     sour, bitter = curve.cdf(-edge), 1.0 - curve.cdf(edge)
     if max(sour, bitter) >= sure:
-        side = 1 if bitter > sour else -1
-        agreeing = [s for s, score in scored if score * side > 0]
-        drying = sum(1 for s in agreeing if s.astringent)
-        return TasteReading(
-            "off",
-            side=side,
-            drying=side > 0 and drying * 2 >= len(agreeing),
-            tastings=n,
-            agreeing=len(agreeing),
-        )
+        return _off(scored, 1 if bitter > sour else -1)
     balanced = sum(1 for _, score in scored if score == 0)
+    # A low rating gives no direction, but it is no praise either.
+    disliked = sum(1 for s in pool if _disliked(s))
+    if disliked * 2 >= n + disliked or _disliked(last):
+        return TasteReading("untasted" if _disliked(last) else "unclear", tastings=n)
     # Half of them balanced: one sour and one bitter cup average to zero, but
     # that is disagreement, not a balanced coffee.
     if 1.0 - sour - bitter >= sure and balanced * 2 >= n:
         return TasteReading("confirmed", tastings=n)
-    return TasteReading("promising" if balanced == n else "unclear", tastings=n)
+    if balanced == n:
+        return TasteReading("promising", tastings=n)
+    if n < value_of("unclear_limit_tastings"):
+        return TasteReading("unclear", tastings=n)
+    return _settle(scored, balanced)
 
 
 def estimate_quality(shots: Sequence[ShotRecord], noise: float) -> Estimate | None:

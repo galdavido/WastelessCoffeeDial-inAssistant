@@ -42,7 +42,9 @@ def shot(taste: Any = None, rating: int | None = None, **kw: Any) -> ShotRecord:
 class TestSameRecipe(unittest.TestCase):
     def test_hand_weighed_yields_are_one_recipe_and_a_longer_shot_is_not(self) -> None:
         self.assertTrue(same_recipe(shot(yield_g=35.4), shot(yield_g=36.8)))
+        self.assertTrue(same_recipe(shot(yield_g=35.0), shot(yield_g=37.0)))
         self.assertFalse(same_recipe(shot(yield_g=36.0), shot(yield_g=41.4)))
+        self.assertFalse(same_recipe(shot(yield_g=36.0), shot(yield_g=32.4)))
 
     def test_one_degree_is_another_recipe_and_an_unknown_one_is_not(self) -> None:
         at_93 = shot(brew_temp_c=93.0)
@@ -148,6 +150,18 @@ class TestReadTaste(unittest.TestCase):
 
     def test_the_last_shot_counts_even_if_the_history_omits_it(self) -> None:
         self.assertEqual(read_taste(shot("very_sour"), [], 0.8).verdict, "off")
+
+
+class TestLowRatingsWithoutATaste(unittest.TestCase):
+    def test_a_low_last_rating_is_not_overruled_by_older_praise(self) -> None:
+        low = [shot(None, 1) for _ in range(2)]
+        praise = [shot("balanced", 4) for _ in range(2)]
+        reading = read_taste(low[0], [*low, *praise], 0.8)
+        self.assertEqual(reading.verdict, "untasted")
+
+    def test_half_low_ratings_keep_a_recipe_from_being_confirmed(self) -> None:
+        shots = [shot("balanced", 4), shot("balanced", 4), shot(None, 1), shot(None, 2)]
+        self.assertEqual(read_taste(shots[0], shots, 0.8).verdict, "unclear")
 
 
 class TestNoise(unittest.TestCase):

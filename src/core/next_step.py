@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from .brewing import (
+    ESPRESSO,
     GrinderCaps,
     MachineCaps,
     Recipe,
@@ -34,11 +35,12 @@ from .brewing import (
     Target,
     TasteReading,
     apply_guardrails,
-    brew_ratio,
     correct,
     finer_by,
     fresh_note,
     normalised_time,
+    ratio_in_band,
+    recipe_ratio,
     shot_noise,
     snap_to_step,
     tasted_right,
@@ -67,6 +69,9 @@ class RecipeRecord:
     shot: ShotRecord
     shots: tuple[ShotRecord, ...]
     estimate: Estimate
+    # Its recent tastings say sour or bitter, whatever it scored before: the
+    # coffee, or the bag, has moved on.
+    off: bool
 
     @property
     def right(self) -> tuple[ShotRecord, ...]:
@@ -83,7 +88,7 @@ class RecipeRecord:
 
 
 def _records(
-    bean_history: Sequence[ShotRecord], noise: float
+    bean_history: Sequence[ShotRecord], rating_sd: float, taste_sd: float
 ) -> tuple[RecipeRecord, ...]:
     """Every judged recipe of this coffee, the most recently pulled first."""
     timed = [
@@ -93,17 +98,28 @@ def _records(
     ]
     out: list[RecipeRecord] = []
     for shots in group_recipes(timed):
-        estimate = estimate_quality(shots, noise)
+        estimate = estimate_quality(shots, rating_sd)
         if estimate is not None:
             # max() keeps the first of equals, which is the newest.
             top = max(shots, key=lambda s: (tasted_right(s), quality(s) or 0.0))
-            out.append(RecipeRecord(top, shots, estimate))
+            off = read_taste(shots[0], shots, taste_sd).verdict == "off"
+            out.append(RecipeRecord(top, shots, estimate, off))
     return tuple(out)
 
 
 def _candidates(records: Sequence[RecipeRecord]) -> list[RecipeRecord]:
-    """The recipes that tasted right more often than not."""
-    return [r for r in records if len(r.right) * 2 > r.tasted]
+    """The recipes worth returning to.
+
+    Right more often than not, not off lately, and at a ratio the engine would
+    recommend: any other would be clamped into a different recipe.
+    """
+    return [
+        r
+        for r in records
+        if len(r.right) * 2 > r.tasted
+        and not r.off
+        and ratio_in_band(recipe_ratio(r.shot) or 0.0, ESPRESSO)
+    ]
 
 
 def _best(records: Sequence[RecipeRecord]) -> RecipeRecord | None:
@@ -125,14 +141,14 @@ def _best(records: Sequence[RecipeRecord]) -> RecipeRecord | None:
 
 
 def best_recipe(
-    bean_history: Sequence[ShotRecord], noise: float
+    bean_history: Sequence[ShotRecord], rating_sd: float, taste_sd: float
 ) -> RecipeRecord | None:
     """The best recipe in one coffee's history (newest first).
 
     The most tasted one, unless another beats it by more than the tasting
     noise: a single 5/5 does not displace a recipe that was good every time.
     """
-    return _best(_records(bean_history, noise))
+    return _best(_records(bean_history, rating_sd, taste_sd))
 
 
 def _used_up(record: RecipeRecord, best: RecipeRecord) -> bool:
@@ -156,8 +172,22 @@ def _held_temperature(
     return round(sum(temp_band_for_roast(roast_level_ord)) / 2.0, 1)
 
 
+def _what_differs(shot: ShotRecord, last: ShotRecord) -> str:
+    """How two recipes at the same click differ, for a note."""
+    here, there = recipe_ratio(shot), recipe_ratio(last)
+    if (
+        here is not None
+        and there is not None
+        and abs(here - there) > value_of("recipe_ratio_tolerance")
+    ):
+        return f" with a {'shorter' if here < there else 'longer'} yield"
+    if shot.brew_temp_c is not None and shot.brew_temp_c != last.brew_temp_c:
+        return f" at {shot.brew_temp_c:g} C"
+    return ""
+
+
 def _recipe_of(
-    shot: ShotRecord,
+    record: RecipeRecord,
     last: ShotRecord,
     caps: GrinderCaps,
     machine: MachineCaps,
@@ -165,9 +195,14 @@ def _recipe_of(
     roast_level_ord: int | None,
     dose_g: float | None,
     step: Step | None,
+    reason: str = "",
 ) -> Recipe | None:
-    """An earlier shot's own recipe: to go back to, to try again, or to keep."""
-    ratio = brew_ratio(shot)
+    """A recipe pulled before: to go back to, to try again, or to keep.
+
+    ``reason`` says what the last shot did to be left behind, for the note.
+    """
+    shot = record.shot
+    ratio = recipe_ratio(shot)
     if ratio is None or shot.time_s is None or shot.grind_clicks is None:
         return None
     dose = shot.dose_g if dose_g is None else dose_g
@@ -177,16 +212,15 @@ def _recipe_of(
         # Another dose: move the grind by what the dose does to the time.
         clicks -= calibration.gamma * math.log(dose / shot.dose_g) / calibration.beta
     clicks = snap_to_step(clicks, caps)
-    yield_g = round(ratio * dose, 1)
 
     rated = f" ({shot.rating}/5)" if shot.rating is not None else ""
     if step == "return_to_best":
         where = f"{shot.grind_clicks:g}"
         if shot.grind_clicks == last.grind_clicks:
-            where += f" with a yield of {yield_g:g} g"
+            where += _what_differs(shot, last)
         note = (
             f"go back to {clicks:g}: your best recipe for this coffee{rated} was at "
-            f"{where}, and the last one at {last.grind_clicks:g} was not as good"
+            f"{where}, and the last one at {last.grind_clicks:g} {reason}"
         )
     elif step == "experiment":
         note = (
@@ -195,9 +229,12 @@ def _recipe_of(
             f"the next recipe goes back"
         )
     else:
+        agreed = (
+            "more than one cup agrees" if len(record.right) > 1 else "it tasted right"
+        )
         note = (
-            f"this is your best recipe for this coffee{rated} and more than one cup "
-            f"agrees -- keep it and repeat it"
+            f"this is your best recipe for this coffee{rated} and {agreed} -- keep "
+            f"it and repeat it"
         )
     if moved:
         note += f"; the setting is adjusted for {dose:g} g instead of {shot.dose_g:g} g"
@@ -205,7 +242,7 @@ def _recipe_of(
     return Recipe(
         dose_g=dose,
         grind_clicks=clicks,
-        yield_g=yield_g,
+        yield_g=round(ratio * dose, 1),
         brew_temp_c=_held_temperature(shot, machine, roast_level_ord),
         target_time_lo_s=own_time,
         target_time_s=own_time,
@@ -260,8 +297,8 @@ def _experiment_from(
     dose_g: float | None,
 ) -> Recipe | None:
     """A cup that could beat a confirmed recipe, or None when none is left."""
-    ratio = brew_ratio(last)
-    if ratio is None or not target.ratio_lo <= ratio <= target.ratio_hi:
+    ratio = recipe_ratio(last)
+    if ratio is None or not ratio_in_band(ratio, target):
         return None
     dose = last.dose_g if dose_g is None else dose_g
     same_dose = value_of("dose_pair_min_diff_g")
@@ -276,9 +313,9 @@ def _experiment_from(
         and (dose_g is None or abs(dose_g - r.shot.dose_g) < same_dose)
     ]
     if unproven:
-        shot = max(unproven, key=lambda r: r.estimate.mean).shot
+        record = max(unproven, key=lambda r: r.estimate.mean)
         return _recipe_of(
-            shot,
+            record,
             last,
             caps,
             machine,
@@ -304,7 +341,7 @@ def _experiment_from(
     return Recipe(
         dose_g=dose,
         grind_clicks=clicks,
-        yield_g=last.yield_g,
+        yield_g=round(ratio * dose, 1),
         brew_temp_c=_held_temperature(last, machine, roast_level_ord),
         target_time_lo_s=lo,
         target_time_s=hi,
@@ -315,27 +352,30 @@ def _experiment_from(
     )
 
 
-def _should_return(
+def _reason_to_return(
     last: ShotRecord,
     best: RecipeRecord,
     records: Sequence[RecipeRecord],
     reading: TasteReading,
     target: Target,
-) -> bool:
-    """Whether the recipe the last shot tried has lost to the best one."""
+) -> str | None:
+    """Why the recipe the last shot tried has lost to the best one, or None."""
     if reading.verdict == "off":
-        return True
+        return f"tasted {'sour' if reading.side < 0 else 'bitter'}"
     here = next((r for r in records if any(s is last for s in r.shots)), None)
     if here is None:
         here = next((r for r in records if same_recipe(r.shot, last)), None)
-    if here is not None and (
-        beats(best.estimate, here.estimate) or _used_up(here, best)
-    ):
-        return True
+    if here is not None:
+        if beats(best.estimate, here.estimate):
+            return "was not as good"
+        if _used_up(here, best):
+            return f"is not clearly better after {here.tasted} cups"
     # Neither time nor taste speaks for it, so it earns no second cup.
     tr = normalised_time(last)
     in_band = tr is not None and target.tr_lo <= tr <= target.tr_hi
-    return not in_band and reading.verdict not in ("promising", "confirmed")
+    if not in_band and reading.verdict not in ("promising", "confirmed"):
+        return "missed the time without a taste to speak for it"
+    return None
 
 
 def remembered_step(
@@ -345,27 +385,30 @@ def remembered_step(
     machine: MachineCaps,
     calibration: Calibration,
     reading: TasteReading,
-    noise: float,
+    rating_sd: float,
+    taste_sd: float,
     days_since_roast: int | None = None,
     roast_level_ord: int | None = None,
     dose_g: float | None = None,
 ) -> Recipe | None:
     """The step this coffee's own taste history calls for, or None.
 
-    ``reading`` is the verdict on the last shot's recipe and ``noise`` the
-    taster's rating scatter. None hands the shot to ``brewing.correct()``: no
+    ``reading`` is the verdict on the last shot's recipe; ``rating_sd`` and
+    ``taste_sd`` are the taster's scatter. None hands the shot to ``brewing.correct()``: no
     recipe has tasted right yet, the last one needs another cup or a
     correction, or the coffee is settled and there is nothing to change.
     """
     last = bean_history[0]
-    records = _records(bean_history, noise)
+    records = _records(bean_history, rating_sd, taste_sd)
     best = _best(records)
     if best is None or last.grind_clicks is None:
         return None
 
     step: Step | None = None
+    reason: str | None = None
     if not any(s is last for s in best.shots):
-        if not _should_return(last, best, records, reading, target):
+        reason = _reason_to_return(last, best, records, reading, target)
+        if reason is None:
             return None
         step = "return_to_best"
     elif reading.verdict != "confirmed":
@@ -374,7 +417,7 @@ def remembered_step(
     warning = fresh_note(days_since_roast)
     if step == "return_to_best" or best.reached_the_top:
         recipe = _recipe_of(
-            best.shot,
+            best,
             last,
             caps,
             machine,
@@ -382,6 +425,7 @@ def remembered_step(
             roast_level_ord,
             dose_g,
             step,
+            reason or "",
         )
         if recipe is not None and warning:
             recipe = replace(recipe, notes=(warning, *recipe.notes))
@@ -421,7 +465,8 @@ def corrected_recipe(
     shows in the repeats of any coffee. Left out, this coffee's shots stand in.
     """
     tastings = setup_history or bean_history
-    reading = read_taste(bean_history[0], bean_history, taste_noise(tastings))
+    taste_sd = taste_noise(tastings)
+    reading = read_taste(bean_history[0], bean_history, taste_sd)
     recipe = remembered_step(
         bean_history,
         target,
@@ -430,6 +475,7 @@ def corrected_recipe(
         calibration,
         reading,
         rating_noise(tastings),
+        taste_sd,
         days_since_roast,
         roast_level_ord,
         dose_g,

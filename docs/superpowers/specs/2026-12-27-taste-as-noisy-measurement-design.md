@@ -173,6 +173,23 @@ tastings (2, or 3 while its estimate is above the best's). **One mild bad cup
 may send the recipe back but never rules a setting out.** Every setting reaches
 a limit, so the search ends: usually at most 4 cups for the two neighbours.
 
+## Added after the final review
+
+Simulated sequences showed gaps in the rules above. These close them:
+
+- **Weighing error.** A ratio within 0.1 of 1:1.8, 1:2 or 1:2.3 counts as that
+  ratio, for pooling and for a repeat; any other is kept as measured. The ratio
+  band has 0.05 of slack. Without this the target crept with every overshoot,
+  and an 18 g dose looped at 1:1.8.
+- **Unclear has a limit.** After 5 tastings the side with at least half the cups,
+  and more than twice the other side, acts; else mostly balanced is confirmed;
+  else the verdict is "scattered" and the advice is to check the puck.
+- **A low rating without a taste** (2 or less) blocks promising and confirmed.
+- **The best recipe** must not be off lately and must have a ratio the engine
+  would recommend.
+- **Notes give the real reason** for going back: worse, off, no better after its
+  trial, or missed the time.
+
 ## Deliberately changed or kept
 
 - Balanced but drying, and drying alone, now need confirmation; today they

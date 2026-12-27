@@ -737,7 +737,8 @@ started an experiment, one 5/5 outranked three 4/5s, and one sour cup ruled a
 setting out for good.
 
 **The best recipe** is a recipe, not a click: the same grind at 1:2 and at 1:2.3
-are two. More than half its tastings must have been right. The most tasted one
+are two. More than half its tastings must have been right, its recent ones must
+not be off, and its ratio must be one the engine would recommend. The most tasted one
 leads (then the higher mean, then the older), and another takes over only if it
 beats it. Tasted right but unrated counts as `unrated_right_score = 4`.
 
@@ -755,8 +756,8 @@ beats it. Tasted right but unrated counts as `unrated_right_score = 4`.
   time noise ([#deadband](#deadband)): this is judged by the cup. Not while the
   coffee is degassing, nor when the ratio or dose is already off.
 - **Ruled out** is a recipe with a clear complaint or a finished trial. One mild
-  bad cup sends the recipe back but rules nothing out. Every recipe reaches a
-  limit, so the search ends.
+  bad cup sends the recipe back but rules nothing out. Every recipe tried
+  against the best reaches a limit, so the search ends.
 - **Keep it.** The best is confirmed and at the top: the recipe is its best
   shot's own, yield and temperature included.
 - **Otherwise** the correction, or the same shot once more.
@@ -772,7 +773,11 @@ reading with noise, pooled with the other tastings of the same recipe
 (`core/taste.py`).
 
 **One recipe** is the same coffee, click and dose, prepared the same way, with
-ratios within 0.1 and temperatures within 0.5 C. The last two are tighter than
+ratios within 0.1 and temperatures within 0.5 C. Nobody stops a shot on the gram,
+so a ratio within 0.1 of one the engine itself recommends (1:1.8, 1:2, 1:2.3)
+counts as that one, both here and when a recipe is repeated: otherwise each
+shot's overshoot would become the next target. For the same reason the ratio
+band has 0.05 of slack. The last two are tighter than
 the grind fit needs, because the taste levers move 0.2-0.3 and 1 C, and
 tastings from before such a step must not count against the new recipe.
 
@@ -790,8 +795,14 @@ drying); unrated complaints count as 3 and 1.
 
 A recipe is *off* when its taste is beyond 0.5 on one side with probability
 0.65, *confirmed* when it is within 0.5 with that probability and at least half
-its tastings were balanced. One recipe *beats* another when its quality is
+its tastings were balanced. A rating of 2 or less without a taste gives no
+direction, but it keeps a recipe from being confirmed. One recipe *beats* another when its quality is
 higher with probability 0.85.
+
+A taste right at the edge never passes the 0.65 test however often it is
+reported, so after `unclear_limit_tastings = 5` the majority decides. Sour and
+bitter in turn is the exception: no recipe change answers that, so the advice is
+to look at the puck preparation.
 
 **The noise is the taster's own**, pooled from repeats of any recipe on the setup
 and shrunk like the shot noise ([#deadband](#deadband)):
@@ -814,11 +825,11 @@ wrong move leaves a recipe that truly tastes balanced for a worse one.
 
 | `σ` | Wrong moves per coffee, 1.3.0 → 1.4.0 | Shots before the first good one | Mean true quality |
 |---|---|---|---|
-| 0.4 | 2.2 → 0.8 | 6.9 → 7.6 | 4.18 → 4.25 |
-| 0.8 | 2.7 → 1.5 | 7.3 → 7.9 | 4.03 → 4.07 |
-| 1.2 | 2.7 → 1.5 | 7.6 → 8.3 | 3.98 → 4.02 |
+| 0.4 | 2.2 → 0.6 | 6.9 → 7.5 | 4.18 → 4.29 |
+| 0.8 | 2.7 → 1.2 | 7.3 → 7.8 | 4.03 → 4.10 |
+| 1.2 | 2.7 → 1.3 | 7.6 → 8.1 | 3.98 → 4.04 |
 
-So it holds on to a good recipe far better, finds one about 0.7 shots later, and
+So it holds on to a good recipe far better, finds one about half a shot later, and
 the cups are on average only slightly better. The taster is simulated: this shows
 the rules do what they are meant to, not that the constants fit a real palate.
 

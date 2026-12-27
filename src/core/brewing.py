@@ -273,6 +273,21 @@ CONSTANTS: dict[str, Constant] = {
         "#taste-noise",
         "tastings further apart than this describe a different, older coffee",
     ),
+    "ratio_band_tolerance": Constant(
+        0.05,
+        "ratio",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far past the ratio band still counts as inside it: under a gram, "
+        "which is what a kitchen scale and the last drips are worth",
+    ),
+    "unclear_limit_tastings": Constant(
+        5.0,
+        "tastings",
+        "HEURISTIC",
+        "#taste-noise",
+        "tastings after which an unclear recipe is settled by the majority",
+    ),
     "recipe_ratio_tolerance": Constant(
         0.1,
         "ratio",
@@ -467,7 +482,7 @@ class ShotRecord:
     roast_level_ord: int | None = None
 
 
-Verdict = Literal["off", "confirmed", "promising", "unclear", "untasted"]
+Verdict = Literal["off", "confirmed", "promising", "unclear", "scattered", "untasted"]
 
 
 @dataclass(frozen=True)
@@ -556,6 +571,40 @@ def brew_ratio(shot: ShotRecord) -> float | None:
     if shot.dose_g <= 0 or shot.yield_g is None or shot.yield_g <= 0:
         return None
     return shot.yield_g / shot.dose_g
+
+
+def ratio_in_band(ratio: float, target: Target) -> bool:
+    """Inside the ratio band, give or take what a scale can tell."""
+    slack = value_of("ratio_band_tolerance")
+    return target.ratio_lo - slack <= ratio <= target.ratio_hi + slack
+
+
+def longer_ratio(target: Target) -> float:
+    """Where the sour lever takes the ratio."""
+    return min(target.ratio_aim * 1.15, target.ratio_hi)
+
+
+def shorter_ratio(target: Target) -> float:
+    """Where the bitter lever takes the ratio."""
+    return max(target.ratio_aim * 0.9, target.ratio_lo)
+
+
+def recipe_ratio(shot: ShotRecord) -> float | None:
+    """The ratio this shot was meant to have -- docs/science.md#taste-noise.
+
+    Nobody stops a shot on the gram, so a ratio close to one the engine itself
+    recommends counts as that one. Repeating the measured yield instead would
+    carry each shot's overshoot into the next target. Any other ratio is the
+    user's own and is kept.
+    """
+    ratio = brew_ratio(shot)
+    if ratio is None:
+        return None
+    meant = (shorter_ratio(ESPRESSO), ESPRESSO.ratio_aim, longer_ratio(ESPRESSO))
+    nearest = min(meant, key=lambda m: abs(m - ratio))
+    if abs(nearest - ratio) <= value_of("recipe_ratio_tolerance"):
+        return nearest
+    return ratio
 
 
 def normalised_time(shot: ShotRecord) -> float | None:
@@ -1310,13 +1359,14 @@ def correct(
 
     def repeat(**overrides: object) -> Recipe:
         """The same shot again: its own ratio, not the textbook one."""
-        if ratio is not None:
-            overrides.setdefault("yield_g", round(ratio * dose, 1))
+        meant = recipe_ratio(last)
+        if meant is not None:
+            overrides.setdefault("yield_g", round(meant * dose, 1))
         return build(grind_note=notes[-1], **overrides)
 
     # 1. Ratio first: it is measured, not inferred, and T_r normalises it out
     #    of the time comparison anyway.
-    if ratio is not None and not (target.ratio_lo <= ratio <= target.ratio_hi):
+    if ratio is not None and not ratio_in_band(ratio, target):
         notes.append(
             f"your ratio was 1:{ratio:.1f}; aiming for 1:{target.ratio_aim:g} "
             f"first, since that is the number you measured directly"
@@ -1409,7 +1459,7 @@ def correct(
     if taste.verdict == "off":
         times = _times(taste.agreeing)
         if taste.side < 0:  # sour: under-extracted
-            longer = min(target.ratio_aim * 1.15, target.ratio_hi)
+            longer = longer_ratio(target)
             if ratio is None or ratio < longer - value_of("recipe_ratio_tolerance"):
                 notes.append(
                     f"tasted sour{times} with the timing on target, so let it run a "
@@ -1440,7 +1490,7 @@ def correct(
             # Bitter without astringency is usually roast character, not
             # over-extraction. Moving the grind here is the most common false
             # correction in dial-in advice. See docs/science.md#taste-mapping.
-            shorter = max(target.ratio_aim * 0.9, target.ratio_lo)
+            shorter = shorter_ratio(target)
             notes.append(
                 f"bitter{times} but not drying, which usually means roast character "
                 "rather than over-extraction -- shortening the shot instead of "
@@ -1456,7 +1506,7 @@ def correct(
                 grind_clicks=snap_to_step(finer_by(grind, -1, grinder), grinder),
                 grind_note=notes[-1],
             )
-        shorter = max(target.ratio_aim * 0.9, target.ratio_lo)
+        shorter = shorter_ratio(target)
         if ratio is None or ratio > shorter + 0.05:
             notes.append("drying and bitter: over-extracted, so stop it a bit sooner")
             return build(yield_g=round(shorter * dose, 1))
@@ -1482,14 +1532,22 @@ def correct(
                 "how it tasted so the next step has a direction"
             )
     elif taste.verdict == "promising":
-        notes.append(
-            "this one is promising -- repeat it once more, since a single cup "
-            "can flatter a recipe"
-        )
+        notes.append("this one is promising -- repeat it once more before trusting it")
     elif taste.verdict == "unclear":
         notes.append(
             "the taste is not clear enough yet to change anything -- pull the "
-            "same shot again, since a single cup can mislead"
+            "same shot again, since "
+            + (
+                "a single cup can mislead"
+                if taste.tastings <= 1
+                else "the cups so far disagree"
+            )
+        )
+    elif taste.verdict == "scattered":
+        notes.append(
+            "this recipe has tasted sour and bitter in turn, so another setting "
+            "will not settle it -- look at the puck preparation first, and "
+            "repeat the same recipe"
         )
     else:
         notes.append("this one looks on target -- keep it the same and repeat it")
@@ -2018,7 +2076,7 @@ def apply_guardrails(
     # --- ratio / yield -------------------------------------------------
     if target is not None and yield_g is not None and dose > 0:
         ratio = yield_g / dose
-        if ratio < target.ratio_lo or ratio > target.ratio_hi:
+        if not ratio_in_band(ratio, target):
             ratio = min(max(ratio, target.ratio_lo), target.ratio_hi)
             yield_g = round(ratio * dose, 1)
             hits.append("ratio_out_of_band")
