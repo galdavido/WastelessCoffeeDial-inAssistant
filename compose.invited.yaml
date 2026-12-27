@@ -1,0 +1,114 @@
+# The app for invited friends, over a public link (Tailscale Funnel). Usage:
+#   docker compose -f compose.invited.yaml --env-file .env.invited up -d --build
+# Set it up with docs/invited-setup.md. Its settings are in .env.invited, not in
+# .env, which the dev and prod stacks share.
+name: wcda-invited
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: barista
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.invited}
+      POSTGRES_DB: barista_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U barista -d barista_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    # A name that exists on this network only; see compose.yaml for why.
+    networks:
+      default:
+        aliases:
+          - wcda-invited-db
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    init: true
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg2://barista:${POSTGRES_PASSWORD}@wcda-invited-db:5432/barista_db
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in .env.invited}
+      WEB_PORT: "8080"
+      LOG_IMAGES_DIR: /app/data/log_images
+      PYTHONUNBUFFERED: "1"
+      # Fixed here: in any other mode a public address would let everyone in.
+      WCDA_AUTH_MODE: accounts
+      WCDA_AUTH_SECRET: ${WCDA_AUTH_SECRET:?set WCDA_AUTH_SECRET in .env.invited}
+      WCDA_INVITED_EMAILS: ${WCDA_INVITED_EMAILS:?set WCDA_INVITED_EMAILS in .env.invited}
+      WCDA_SMTP_HOST: ${WCDA_SMTP_HOST:?set WCDA_SMTP_HOST in .env.invited}
+      WCDA_SMTP_PORT: ${WCDA_SMTP_PORT:-587}
+      WCDA_SMTP_USER: ${WCDA_SMTP_USER:-}
+      WCDA_SMTP_PASSWORD: ${WCDA_SMTP_PASSWORD:-}
+      WCDA_MAIL_FROM: ${WCDA_MAIL_FROM:?set WCDA_MAIL_FROM in .env.invited}
+      WCDA_MAIL_DAILY_CAP: ${WCDA_MAIL_DAILY_CAP:-}
+      WCDA_AI_DAILY_CAP: ${WCDA_AI_DAILY_CAP:-}
+      WCDA_REPORTS_TO: ${WCDA_REPORTS_TO:-}
+      WCDA_CONTACT_EMAIL: ${WCDA_CONTACT_EMAIL:-}
+      # Everybody arrives through Funnel, by way of Docker's own gateway. Its
+      # X-Forwarded-For is believed only from there, so that the limit on codes
+      # counts each visitor's address and not one address for all.
+      FORWARDED_ALLOW_IPS: 172.16.0.0/12,192.168.0.0/16
+    depends_on:
+      db:
+        condition: service_healthy
+    # Loopback only, always: whoever reaches the port directly could make up the
+    # address they come from.
+    ports:
+      - "127.0.0.1:8085:8080"
+    read_only: true
+    volumes:
+      - log_images:/app/data/log_images
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 768m
+    cpus: 1.5
+    stop_grace_period: 30s
+    logging: *logging
+
+  # Nightly dump of the database, not of the photos. Restoring one is in
+  # docs/invited-setup.md.
+  db-backup:
+    image: prodrigestivill/postgres-backup-local:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: wcda-invited-db
+      POSTGRES_DB: barista_db
+      POSTGRES_USER: barista
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_EXTRA_OPTS: "--no-owner --no-privileges"
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "14"
+      BACKUP_KEEP_WEEKS: "8"
+      BACKUP_KEEP_MONTHS: "6"
+      HEALTHCHECK_PORT: "8080"
+    volumes:
+      - ./backups/invited:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+volumes:
+  postgres_data:
+  log_images:

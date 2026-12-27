@@ -6,8 +6,8 @@ is reachable from the internet, so there the size is bounded first.
 
 from __future__ import annotations
 
+from fastapi import HTTPException
 from starlette.datastructures import Headers
-from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -40,6 +40,7 @@ class BodyLimit:
             message = await receive()
             read += len(message.get("body", b""))
             if read > MAX_BODY_BYTES:
+                # FastAPI's own, or it is answered as a form it could not read.
                 raise HTTPException(status_code=413, detail=_REFUSAL)
             return message
 

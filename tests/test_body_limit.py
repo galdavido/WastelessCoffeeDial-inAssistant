@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import unittest
 from collections.abc import Iterator
+from itertools import chain
 from unittest.mock import patch
 
 from fastapi import FastAPI, Request
@@ -54,11 +55,21 @@ class TestBodyLimit(unittest.TestCase):
     def test_the_real_app_has_it(self) -> None:
         from core.web_server import app
 
+        start = (
+            b'--x\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="a.png"\r\n\r\n'
+        )
         with patch.dict(os.environ, {"WCDA_AUTH_MODE": "accounts"}):
-            response = TestClient(app).post(
-                "/api/analyze", content=b"x" * (MAX_BODY_BYTES + 1)
-            )
-        self.assertEqual(response.status_code, 413)
+            for body in (
+                start + b"x" * MAX_BODY_BYTES,
+                chain([start], _chunks(MAX_BODY_BYTES)),
+            ):
+                response = TestClient(app).post(
+                    "/api/analyze",
+                    content=body,
+                    headers={"Content-Type": "multipart/form-data; boundary=x"},
+                )
+                self.assertEqual(response.status_code, 413)
 
 
 if __name__ == "__main__":
