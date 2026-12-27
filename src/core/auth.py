@@ -11,8 +11,8 @@ Three modes, selected by ``WCDA_AUTH_MODE``:
   sent. The owner is that header, lower-cased; a request without it did not
   come through Serve and is rejected.
 
-* ``accounts`` -- for strangers: people sign in with a code sent to their
-  e-mail address. The owner is ``acct:<account id>``.
+* ``accounts`` -- people sign in with a code sent to their e-mail address, if
+  ``WCDA_INVITED_EMAILS`` has it. The owner is ``acct:<account id>``.
 
 Any other value stops startup. It must never fall back to ``single``, which on
 a public server would hand every visitor the same account.
@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from database.models import Account
 
-from .accounts import COOKIE, owner_for, session_account
+from .accounts import COOKIE, normalise_email, owner_for, session_account
 from .db_session import get_db
 
 logger = logging.getLogger("wcda.auth")
@@ -56,6 +56,23 @@ def auth_mode() -> str:
 def mail_daily_cap() -> int:
     """How many codes the whole server may send in a day."""
     return int(os.getenv("WCDA_MAIL_DAILY_CAP") or DEFAULT_MAIL_DAILY_CAP)
+
+
+def _invited() -> set[str] | None:
+    """Who may use accounts mode; None is anyone. ValueError if it is unclear."""
+    raw = os.getenv("WCDA_INVITED_EMAILS", "").strip()
+    if raw == "*":
+        return None
+    emails = {normalise_email(part) for part in raw.split(",") if part.strip()}
+    if not emails:
+        raise ValueError("nobody is invited")
+    return emails
+
+
+def is_invited(email: str) -> bool:
+    """Whether a normalised address may sign in, and stay signed in."""
+    invited = _invited()
+    return invited is None or email in invited
 
 
 def check_auth_config() -> None:
@@ -84,6 +101,13 @@ def check_auth_config() -> None:
         cap = 0
     if cap < 1:
         raise RuntimeError("WCDA_MAIL_DAILY_CAP must be a whole number above 0")
+    try:
+        _invited()
+    except ValueError as exc:
+        raise RuntimeError(
+            "accounts mode needs WCDA_INVITED_EMAILS: addresses with commas "
+            "between them, or * to let anyone in"
+        ) from exc
 
 
 def single_user_owner() -> str:
@@ -101,7 +125,7 @@ def current_account(request: Request, db: Session = Depends(get_db)) -> Account:
     """FastAPI dependency: the signed-in account. Accounts mode only."""
     token = request.cookies.get(COOKIE)
     account = session_account(db, token) if token else None
-    if account is None:
+    if account is None or not is_invited(account.email):
         raise HTTPException(status_code=401, detail="Sign in to continue.")
     # Tabs share the cookie, so a page can outlive the sign-in it came from.
     # It says whose it is; what is on it must not be saved to anyone else.

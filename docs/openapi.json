@@ -2993,7 +2993,7 @@
     },
     "/api/auth/code": {
       "post": {
-        "description": "Says the same whether or not the address has an account.",
+        "description": "Says the same whether or not the address is invited or has an account.",
         "operationId": "send_sign_in_code_api_auth_code_post",
         "requestBody": {
           "content": {

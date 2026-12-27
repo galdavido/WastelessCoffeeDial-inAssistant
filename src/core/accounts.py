@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,20 @@ COOKIE = "__Host-wcda_session"
 SESSION_LIFETIME = timedelta(days=90)
 _REFRESH_AFTER = timedelta(days=1)
 OWNER_PREFIX = "acct:"
+
+_MAX_EMAIL_CHARS = 254
+# Plain addresses only. The rarer legal forms -- comments, quotes, a name in
+# front -- would let one inbox be written as any number of different addresses,
+# each with a limit of its own.
+_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+_EMAIL_RE = re.compile(rf"[a-z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(\.{_LABEL})+")
+
+
+def normalise_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if len(email) > _MAX_EMAIL_CHARS or not _EMAIL_RE.fullmatch(email):
+        raise ValueError("not an e-mail address")
+    return email
 
 
 def owner_for(account_id: str) -> str:

@@ -129,6 +129,7 @@ class AccountsTestCase(DatabaseTestCase):
         env = {
             "WCDA_AUTH_SECRET": "test-secret-" * 4,
             "WCDA_MAIL_DAILY_CAP": "1000",
+            "WCDA_INVITED_EMAILS": "*",
         }
         settings = patch.dict(os.environ, env)
         settings.start()
