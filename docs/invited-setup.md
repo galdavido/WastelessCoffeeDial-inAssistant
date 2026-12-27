@@ -19,18 +19,28 @@ touch .env.invited && chmod 600 .env.invited
 ```
 
 ```ini
-POSTGRES_PASSWORD=       # openssl rand -hex 24
-WCDA_AUTH_SECRET=        # openssl rand -hex 32
-GEMINI_API_KEY=          # from a project with billing on, see below
+# openssl rand -hex 24
+POSTGRES_PASSWORD=
+# openssl rand -hex 32
+WCDA_AUTH_SECRET=
+# From a project with billing on, see below.
+GEMINI_API_KEY=
 WCDA_INVITED_EMAILS=anna@example.com,bela@example.com
 WCDA_SMTP_HOST=smtp.gmail.com
 WCDA_SMTP_PORT=587
-WCDA_SMTP_USER=          # the Gmail address
-WCDA_SMTP_PASSWORD=      # its app password, without the spaces
-WCDA_MAIL_FROM=          # Barista AI <the same Gmail address>
-WCDA_REPORTS_TO=         # where bug reports go; nobody sees it
-WCDA_CONTACT_EMAIL=      # shown to everyone on the sign-in screen
+# The Gmail address, and its app password without the spaces.
+WCDA_SMTP_USER=
+WCDA_SMTP_PASSWORD=
+# Barista AI <the same Gmail address>
+WCDA_MAIL_FROM=
+# Where bug reports go. Nobody sees it. Empty: no reporting in the app.
+WCDA_REPORTS_TO=
+# Shown to everyone on the sign-in screen. May stay empty.
+WCDA_CONTACT_EMAIL=
 ```
+
+Keep comments on lines of their own: behind an empty setting, one would become
+its value.
 
 - **Mail:** a Gmail account of its own is best. An app password needs 2-step
   verification: Google Account → Security → App passwords.
@@ -95,3 +105,6 @@ C exec -T db createdb -U barista barista_db
 C exec -T db psql -U barista -d barista_db -v ON_ERROR_STOP=1 < backups/invited/last/<file>.sql.gz
 C start web
 ```
+
+Whoever deleted their account after that dump has it back. Delete it again for
+them.

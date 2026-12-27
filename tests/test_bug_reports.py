@@ -332,7 +332,7 @@ class TestWhatIsAccepted(ReportsTestCase):
             (400, (b"",)),
             (400, (whole[: len(whole) // 2],)),
             (400, (picture((5_001, 5_000), "PNG"),)),
-            (400, (picture((10_001, 5_000)),)),
+            (400, (picture((10_201, 5_000)),)),
             (400, (picture(kind="GIF"),)),
             (413, (whole + b"\0" * (8 * 1024 * 1024),)),
             (400, (whole,) * 4),

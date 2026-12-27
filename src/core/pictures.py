@@ -13,7 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageOps
 
 # A JPEG can be unpacked at a fraction of its size; the others cannot.
-_MAX_PIXELS_JPEG = 50_000_000
+# 51 and not 50 million: phones call 8160 x 6144 fifty megapixels.
+_MAX_PIXELS_JPEG = 51_000_000
 _MAX_PIXELS = 25_000_000
 # One thread rather than a lock: each thread that unpacked one would keep some
 # of that memory for itself afterwards.
@@ -32,7 +33,9 @@ def _clean(content: bytes, max_side: int, quality: int) -> bytes:
     try:
         with Image.open(io.BytesIO(content), formats=("JPEG", "PNG", "WEBP")) as opened:
             # Known from the header, before anything is unpacked.
-            most = _MAX_PIXELS_JPEG if opened.format == "JPEG" else _MAX_PIXELS
+            # An HDR photo is an MPO: a JPEG with a second one behind it.
+            jpeg = opened.format in {"JPEG", "MPO"}
+            most = _MAX_PIXELS_JPEG if jpeg else _MAX_PIXELS
             if opened.width * opened.height > most:
                 raise BadPicture("too many pixels")
             opened.thumbnail((max_side, max_side))

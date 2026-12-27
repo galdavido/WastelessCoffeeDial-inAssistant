@@ -33,8 +33,10 @@ wait until they are.
    a restart starts again, and prepaid Gemini credit is the hard stop.
 3. **Big pictures.** Bag photos go through the same one-at-a-time unpacking as
    screenshots, with the same pixel limits, in every mode. What is sent to
-   Gemini is an upright JPEG of at most 4096 px, without location data. Request
-   bodies over 30 MB are refused before they are read.
+   Gemini is an upright JPEG of at most 4096 px, without location data. Uploads
+   are taken from signed-in people only, up to 30 MB, and any other request
+   body up to 256 KB: strangers can reach the server, and it reads a body
+   before it looks at who sent it.
 4. **Saying so.** In accounts mode, a line under the scan button says that
    Google's AI reads the photo and writes explanations from coffees and shots.
 5. **Its own stack,** `compose.invited.yaml`: project `wcda-invited`, port

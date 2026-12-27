@@ -131,11 +131,17 @@ def accounts_only() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
+def invited_account(db: Session, token: str) -> Account | None:
+    """Whose session this is, while they are still invited."""
+    account = session_account(db, token)
+    return account if account and is_invited(account.email) else None
+
+
 def current_account(request: Request, db: Session = Depends(get_db)) -> Account:
     """FastAPI dependency: the signed-in account. Accounts mode only."""
     token = request.cookies.get(COOKIE)
-    account = session_account(db, token) if token else None
-    if account is None or not is_invited(account.email):
+    account = invited_account(db, token) if token else None
+    if account is None:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
     # Tabs share the cookie, so a page can outlive the sign-in it came from.
     # It says whose it is; what is on it must not be saved to anyone else.

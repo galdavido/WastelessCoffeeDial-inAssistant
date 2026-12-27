@@ -319,6 +319,8 @@ class TestComposeHostnamesAreUnambiguous(unittest.TestCase):
         self.assertIn("WCDA_AUTH_MODE: accounts\n", compose)
         self.assertIn("${WCDA_INVITED_EMAILS:?", compose)
         self.assertNotIn("WCDA_MAIL:", compose)
+        # Without it all visitors share one address, and one limit on codes.
+        self.assertIn("FORWARDED_ALLOW_IPS: 172.16.0.0/12,", compose)
 
     def test_the_overlay_still_only_touches_web(self) -> None:
         # Attaching db or db-backup to the prod network would put a second
