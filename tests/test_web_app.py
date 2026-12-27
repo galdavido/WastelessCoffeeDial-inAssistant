@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from core.routes.common import STATIC_DIR
 from core.web_server import app
 
 client = TestClient(app)
@@ -70,6 +71,17 @@ class TestWebAppWiring(unittest.TestCase):
             response = client.get(path)
             self.assertEqual(response.status_code, 200, path)
             self.assertEqual(response.headers.get("Cache-Control"), "no-cache", path)
+
+    def test_api_calls_go_through_one_helper(self) -> None:
+        """apiFetch is what offers to sign in again when a session has ended.
+
+        Only what works signed out may call fetch itself.
+        """
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        bare = re.findall(r"(?<![\w.])fetch\(([^,)]*)", script)
+        allowed = {"'/api/version'", "'/api/auth/' + name", "path"}
+        self.assertEqual(set(bare), allowed)
+        self.assertEqual(bare.count("path"), 1, "only apiFetch passes a path on")
 
     def test_pages_carry_no_inline_styles(self) -> None:
         """The CSP is default-src 'self', so inline styles are silently dropped.
