@@ -528,7 +528,6 @@ on('btn-new-scan', 'click', () => {
 });
 
 /* ── Coffees & settings wiring ─────────────────────────────────────────── */
-on('btn-refresh-logs', 'click', () => loadRecents());
 on('btn-add-log', 'click', () => openRecordEditor());
 on('btn-save-record', 'click', () => saveRecordFromForm());
 on('btn-cancel-record', 'click', () => closeRecordEditor());
@@ -551,16 +550,18 @@ on('btn-save-equipment', 'click', () => saveEquipmentFromForm());
 on('btn-close-equipment', 'click', () => closeEquipmentManager());
 on('btn-cancel-equipment-edit', 'click', () => clearEquipmentForm());
 
-/* Human "3 days ago" for the card foot — precise dates are noise here; what
-   matters is whether this is the bag you're working through. */
+/* Human "3 days ago" for the card — precise dates are noise here; what matters
+   is whether this is the bag you're working through. Counts calendar days, so
+   last night's shot is yesterday's, not today's. */
 function relativeDay(iso) {
-  if (!iso) return 'never brewed';
+  if (!iso) return 'Not brewed yet';
   const then = new Date(iso);
-  const days = Math.floor((Date.now() - then.getTime()) / 86400000);
-  if (days <= 0) return 'brewed today';
-  if (days === 1) return 'brewed yesterday';
-  if (days < 30) return `brewed ${days} days ago`;
-  return `brewed ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((midnight(new Date()) - midnight(then)) / 86400000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 30) return `${days} days ago`;
+  return then.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 }
 
 /* YYYY-MM-DD in the phone's own timezone, which is what a date input wants. */
@@ -574,82 +575,182 @@ function daysSinceRoast(iso) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 }
 
+/* The last list the server sent. Kept so that switching setup can redraw the
+   cards, and so that a failed refresh leaves them on screen. */
+let cachedCoffees = null;
+let recentsRequest = 0;
+let menuBean = null;
+
+/* Bean fields are free text, and both the scan and the form can leave
+   "Unknown" in them. A blank says the same without shouting. */
+function known(value) {
+  const text = String(value || '').trim();
+  return /^unknown( origin)?$/i.test(text) ? '' : text;
+}
+
+/* "Kingrinder K6", spelled the way /api/logs spells latest_log.grinder. */
+function activeGrinderName() {
+  const grinder = cachedSetups.find((s) => Number(s.id) === activeSetupId)?.grinder;
+  return grinder ? `${grinder.brand} ${grinder.model}` : null;
+}
+
 async function loadRecents() {
   const list = $('recent-list');
   if (!list) return;
-  list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
+  const request = ++recentsRequest;
+  if (!cachedCoffees) list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
 
   try {
     const response = await fetch('/api/logs?limit=20');
     const data = await response.json();
     if (!response.ok) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
-
-    const entries = data.entries || [];
-    if (!entries.length) {
-      list.innerHTML =
-        '<div class="logs-empty">No coffees yet. Scan a bag to get started.</div>';
-      return;
-    }
-
-    list.innerHTML = '';
-    entries.forEach((entry) => {
-      const card = document.createElement('article');
-      card.className = 'log-card is-tappable';
-      card.setAttribute('role', 'button');
-      card.tabIndex = 0;
-
-      const latest = entry.latest_log;
-      const shots = Number(entry.logs_count || 0);
-      const rested = daysSinceRoast(entry.roast_date);
-
-      card.innerHTML = `
-        ${logMedia(entry.origin, latest ? latest.image_url : null)}
-        <div class="log-card-head">
-          <div>
-            <h3 class="log-title">${escapeHtml(entry.roaster)} ${escapeHtml(entry.bean_name)}</h3>
-            <p class="log-meta">${escapeHtml(entry.origin)} • ${escapeHtml(entry.process)} • ${escapeHtml(entry.roast_level)}</p>
-            <p class="lookup-sources" hidden></p>
-          </div>
-          <span class="log-rating">${escapeHtml(String(shots))} shot${shots === 1 ? '' : 's'}</span>
-        </div>
-        <div class="log-foot">
-          <span>${escapeHtml(relativeDay(entry.last_brewed_at))}</span>
-          ${rested !== null ? `<span>${escapeHtml(String(rested))} days off roast</span>` : ''}
-        </div>
-        <div class="log-actions">
-          <button class="btn btn-sm btn-primary js-open-bean">Dial in</button>
-          <button class="btn btn-sm btn-ghost js-edit-record">Edit</button>
-          <button class="btn btn-sm btn-ghost js-delete-record">Delete</button>
-        </div>
-      `;
-
-      renderLookupSources(card.querySelector('.lookup-sources'), entry);
-
-      const open = () => openBean(entry);
-      card.addEventListener('click', open);
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-      });
-      // Secondary actions must not also open the coffee.
-      card.querySelector('.js-open-bean')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        open();
-      });
-      card.querySelector('.js-edit-record')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openRecordEditor(entry);
-      });
-      card.querySelector('.js-delete-record')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteRecord(entry);
-      });
-      wireLogMedia(card);
-      list.appendChild(card);
-    });
+    if (request !== recentsRequest) return;
+    cachedCoffees = data.entries || [];
+    renderRecents();
   } catch (err) {
-    list.innerHTML = `<div class="logs-empty">${escapeHtml(err.message || 'Could not load coffees')}</div>`;
+    if (request !== recentsRequest) return;
+    if (cachedCoffees) showToast('⚠️ Could not refresh your coffees');
+    else list.innerHTML = `<div class="logs-empty">${escapeHtml(err.message || 'Could not load coffees')}</div>`;
   }
 }
+
+function renderRecents() {
+  const list = $('recent-list');
+  if (!list || !cachedCoffees) return;
+  if (!cachedCoffees.length) {
+    list.innerHTML = '<div class="logs-empty">No coffees yet. Scan a bag to get started.</div>';
+    return;
+  }
+  list.replaceChildren(...cachedCoffees.map(beanCard));
+}
+
+/* The name is the button and its ::after covers the card, so the whole card
+   opens the coffee while the ⋯ stays a separate control beside it. */
+function beanCard(entry) {
+  const latest = entry.latest_log;
+  const origin = known(entry.origin);
+  const flags = flagsForOrigin(origin);
+  const roast = known(entry.roast_level);
+  const rested = daysSinceRoast(entry.roast_date);
+  // A grind number means something on one grinder only.
+  const grind = latest && latest.grinder === activeGrinderName() ? known(latest.grind_setting) : '';
+
+  const about = [
+    roast && (/roast/i.test(roast) ? roast : `${roast} roast`),
+    known(entry.roaster),
+  ].filter(Boolean).join(' · ');
+  const when = [
+    relativeDay(entry.last_brewed_at),
+    rested !== null && rested >= 0 && `${rested} day${rested === 1 ? '' : 's'} off roast`,
+  ].filter(Boolean).join(' · ');
+
+  const card = document.createElement('article');
+  card.className = 'bean-card';
+  card.innerHTML = `
+    ${originArtwork(flags, entry.bean_name)}
+    <div class="bean-card-top">
+      <span class="bean-origin">${flags.length === 1 ? `${flags[0]} ` : ''}${escapeHtml(origin)}</span>
+      <button class="bean-more" type="button" aria-haspopup="dialog" aria-label="More for ${escapeHtml(entry.bean_name)}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+      </button>
+    </div>
+    <div class="bean-card-foot">
+      <div class="bean-text">
+        <h3 class="bean-name"><button class="bean-open" type="button">${escapeHtml(entry.bean_name)}</button></h3>
+        ${about ? `<p class="bean-line">${escapeHtml(about)}</p>` : ''}
+        <p class="bean-line">${escapeHtml(when)}</p>
+      </div>
+      ${grind ? `<p class="bean-grind"><span class="bean-grind-value${grind.length > 5 ? ' is-long' : ''}">${escapeHtml(grind)}</span> last grind</p>` : ''}
+    </div>
+  `;
+  card.querySelector('.bean-open').addEventListener('click', () => openBean(entry));
+  card.querySelector('.bean-more').addEventListener('click', () => openBeanMenu(entry));
+  return card;
+}
+
+function openBeanMenu(entry) {
+  menuBean = entry;
+  $('bean-menu-title').textContent = entry.bean_name;
+  $('bean-menu-roaster').textContent = known(entry.roaster);
+  $('btn-bean-photo').hidden = !entry.latest_log?.image_url;
+  openDialog('bean-menu-dialog');
+}
+
+function pickFromBeanMenu(action) {
+  const entry = menuBean;
+  closeDialog('bean-menu-dialog');
+  if (entry) action(entry);
+}
+on('btn-bean-photo', 'click', () => pickFromBeanMenu((entry) => openPhotoViewer(entry.latest_log.image_url)));
+on('btn-bean-edit', 'click', () => pickFromBeanMenu(openRecordEditor));
+on('btn-bean-delete', 'click', () => pickFromBeanMenu(deleteRecord));
+
+/* ── Pull to refresh ───────────────────────────────────────────────────── */
+/* The installed app has no browser chrome, so nothing else offers a reload.
+   Only a pull that starts at the very top counts, and only while no dialog is
+   open; the direction of the first move decides whether it is ours. */
+const PULL_TRIGGER = 60;    // px of travel on screen; the finger moves twice that
+const PULL_MAX = 96;
+
+function wirePullToRefresh() {
+  const panel = $('tab-home');
+  const strip = $('pull-refresh');
+  if (!panel || !strip) return;
+
+  let start = null;      // where the finger went down, while the pull may be ours
+  let pulling = false;
+  let distance = 0;
+  let refreshing = false;
+
+  const show = (px) => {
+    distance = px;
+    strip.style.setProperty('--pull', `${px}px`);
+    strip.style.setProperty('--turn', `${px * 3}deg`);
+  };
+
+  panel.addEventListener('touchstart', (e) => {
+    const [t] = e.touches;
+    const ours = e.touches.length === 1 && !refreshing && panel.scrollTop <= 0
+      && !document.body.classList.contains('modal-open');
+    start = ours ? { x: t.clientX, y: t.clientY } : null;
+    if (pulling) { pulling = false; strip.classList.remove('is-pulling'); show(0); }
+  }, { passive: true });
+
+  panel.addEventListener('touchmove', (e) => {
+    if (!start) return;
+    const [t] = e.touches;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!pulling) {
+      if (!dx && !dy) return;
+      if (dy <= Math.abs(dx)) { start = null; return; }
+      pulling = true;
+      strip.classList.add('is-pulling');
+    }
+    if (e.cancelable) e.preventDefault();
+    show(Math.min(PULL_MAX, Math.max(0, dy / 2)));
+  }, { passive: false });
+
+  const release = async (e) => {
+    start = null;
+    if (!pulling) return;
+    pulling = false;
+    strip.classList.remove('is-pulling');
+    if (e.type === 'touchcancel' || distance < PULL_TRIGGER) { show(0); return; }
+
+    refreshing = true;
+    show(PULL_TRIGGER);
+    strip.classList.add('is-refreshing');
+    // On a fast network the reload is over before the eye has seen it start.
+    await Promise.all([loadRecents(), new Promise((done) => setTimeout(done, 500))]);
+    strip.classList.remove('is-refreshing');
+    refreshing = false;
+    show(0);
+  };
+  panel.addEventListener('touchend', release);
+  panel.addEventListener('touchcancel', release);
+}
+wirePullToRefresh();
 
 /* Where a value the nightly lookup filled in came from. Built with DOM calls:
    the address is a stranger's. */
@@ -768,10 +869,9 @@ async function deleteRecord(entry) {
 }
 
 /* ── Origin artwork ─────────────────────────────────────────────────────────
-   Coffee-bag photos are kept in the database but not shown in the log list.
-   Instead each bean gets a stylised highland scene generated from its origin.
-   The drawing is a pure function of the origin string, so the same country
-   always renders identically - no fetching, no caching, works offline. */
+   Each coffee gets a stylised highland scene in the colours of its origin's
+   flag. The drawing is a pure function of origin and name, so a coffee always
+   looks the same - no fetching, no caching, works offline. */
 
 // Coffee-growing origins -> flag emoji. Regions map to their country so
 // "Ethiopia Yirgacheffe" and "Yirgacheffe" both resolve.
@@ -795,12 +895,57 @@ const ORIGIN_FLAGS = [
   ['philippines', '🇵🇭'], ['yemen', '🇾🇪'], ['hawaii', '🇺🇸'], ['kona', '🇺🇸'],
 ];
 
-function flagForOrigin(origin) {
+/* Hue, saturation, and how light the tone sits against its neighbours. Flag
+   colours, but dulled to the range the rest of the app lives in. */
+const TONES = {
+  blue: [220, 38, 1.05], sky: [206, 40, 1.2], green: [141, 31, 0.92],
+  yellow: [44, 46, 0.9], orange: [26, 48, 0.95], red: [4, 44, 1],
+  black: [30, 12, 0.55], white: [208, 16, 1.3], dusk: [262, 16, 0.95],
+  slate: [216, 16, 0.75],
+  // Suns.
+  gold: [47, 72, 62], pale: [24, 40, 78], ember: [14, 60, 58],
+};
+/* Sky, sun, then the ridges from far to near. The far ridge is the one a
+   blend borrows, so it carries the country's most telling colour. */
+const FLAG_SCENES = {
+  '🇪🇹': 'blue gold green yellow red', '🇰🇪': 'red pale green red black',
+  '🇹🇿': 'sky gold green black green', '🇷🇼': 'sky gold yellow green green',
+  '🇧🇮': 'red pale green white green', '🇺🇬': 'yellow gold red black black',
+  '🇨🇩': 'sky gold red yellow blue', '🇲🇼': 'black ember red green green',
+  '🇿🇲': 'green ember orange red black', '🇨🇴': 'blue gold yellow blue red',
+  '🇧🇷': 'blue gold green green green', '🇵🇪': 'red pale white red red',
+  '🇧🇴': 'red gold yellow green green', '🇪🇨': 'yellow gold blue blue red',
+  '🇻🇪': 'yellow gold blue red red', '🇬🇹': 'sky pale white sky white',
+  '🇨🇷': 'blue pale red red blue', '🇳🇮': 'sky pale white sky sky',
+  '🇭🇳': 'sky pale sky white sky', '🇸🇻': 'blue pale white blue blue',
+  '🇵🇦': 'blue pale white red blue', '🇲🇽': 'green pale white red red',
+  '🇯🇲': 'green gold yellow black green', '🇨🇺': 'blue pale red white blue',
+  '🇭🇹': 'blue pale blue red red', '🇩🇴': 'blue pale white red red',
+  '🇮🇩': 'red pale red white white', '🇵🇬': 'red gold yellow black black',
+  '🇹🇱': 'red gold black yellow red', '🇻🇳': 'red gold red red yellow',
+  '🇮🇳': 'orange pale orange white green', '🇹🇭': 'red pale white blue blue',
+  '🇱🇦': 'red pale blue blue red', '🇨🇳': 'red gold red red red',
+  '🇵🇭': 'blue gold red white red', '🇾🇪': 'red pale white black black',
+  '🇺🇸': 'blue pale white red blue',
+};
+const DUSK_SCENE = 'dusk ember dusk dusk dusk';
+
+/* Every country an origin names, in the order it names them. */
+function flagsForOrigin(origin) {
   const text = String(origin || '').toLowerCase();
-  for (const [needle, flag] of ORIGIN_FLAGS) {
-    if (text.includes(needle)) return flag;
-  }
-  return '🌍';
+  const found = ORIGIN_FLAGS
+    .map(([needle, flag]) => ({ flag, at: text.indexOf(needle) }))
+    .filter(({ at }) => at >= 0)
+    .sort((a, b) => a.at - b.at);
+  return [...new Set(found.map(({ flag }) => flag))];
+}
+
+function sceneFor(flags) {
+  if (!flags.length) return DUSK_SCENE.split(' ');
+  if (flags.length === 1) return FLAG_SCENES[flags[0]].split(' ');
+  // A blend: a neutral sky and one ridge from each of up to three countries.
+  const ridges = [0, 1, 2].map((i) => FLAG_SCENES[flags[i % Math.min(3, flags.length)]].split(' ')[2]);
+  return ['slate', 'gold', ...ridges];
 }
 
 // FNV-1a: small, stable, and well spread for short strings.
@@ -814,27 +959,24 @@ function hashString(value) {
   return h >>> 0;
 }
 
-function originArtwork(origin) {
-  const label = String(origin || '').trim() || 'Unknown origin';
-  const h = hashString(label);
+let artworkCount = 0;
 
-  // A wide viewBox close to the banner's real aspect ratio, so the non-uniform
-  // stretch is negligible. The sun is a soft radial glow rather than a hard
-  // circle - a glow still reads correctly if it is stretched slightly.
+function originArtwork(flags, name) {
   const W = 400;
   const H = 120;
+  const h = hashString(name);
+  // Two coffees from one country share the colours, never the skyline.
+  const sunX = 200 + ((h >>> 5) % 120);
+  const sunY = 30 + ((h >>> 11) % 16);
+  const seed = ((h >>> 3) % 1000) / 100;
+  const uid = `oa${++artworkCount}`;
 
-  // Derive every varying quantity from a different slice of the hash. The sky
-  // is confined to a dusk band and desaturated: a full-spectrum hue varied per
-  // origin, which is what this used to do, fights the muted palette the rest of
-  // the app is built from. The sun stays clay whatever the sky does, and that
-  // is what ties every card back to the accent.
-  const hue = 186 + (h % 150);
-  const hue2 = hue + 10 + ((h >> 9) % 22);
-  const sunHue = 26 + ((h >> 7) % 12);
-  const sunX = 250 + ((h >> 5) % 110);        // right-hand side
-  const sunY = 26 + ((h >> 11) % 16);
-  const seed = ((h >> 3) % 1000) / 100;
+  const [sky, sun, ...ridges] = sceneFor(flags);
+  const tone = (key, light) => {
+    const [hue, sat, lift] = TONES[key];
+    return `hsl(${hue} ${sat}% ${(light * lift).toFixed(1)}%)`;
+  };
+  const glow = `hsl(${TONES[sun][0]} ${TONES[sun][1]}% ${TONES[sun][2]}%)`;
 
   // Ridge lines: two sine components so the skyline is irregular, not a wave.
   const ridge = (base, amp, phase) => {
@@ -843,63 +985,29 @@ function originArtwork(origin) {
                     0.38 * Math.sin((x / W) * 11.3 + phase * 1.9));
     const pts = [];
     for (let x = 0; x <= W; x += 10) pts.push(`${x},${y(x).toFixed(1)}`);
-    return `M0,${H} L0,${y(0).toFixed(1)} L${pts.join(' L')} L${W},${H} Z`;
+    return `M0,${H} L${pts.join(' L')} L${W},${H} Z`;
   };
 
-  const uid = `oa${h.toString(36)}`;
-
   return `
-    <div class="origin-art" role="img" aria-label="Illustration for ${escapeHtml(label)}">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="${uid}s" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="hsl(${hue} 26% 26%)"/>
-            <stop offset="100%" stop-color="hsl(${hue2} 22% 11%)"/>
-          </linearGradient>
-          <radialGradient id="${uid}g">
-            <stop offset="0%" stop-color="hsl(${sunHue} 62% 70%)" stop-opacity=".85"/>
-            <stop offset="45%" stop-color="hsl(${sunHue} 58% 58%)" stop-opacity=".34"/>
-            <stop offset="100%" stop-color="hsl(${sunHue} 55% 52%)" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <rect width="${W}" height="${H}" fill="url(#${uid}s)"/>
-        <circle cx="${sunX}" cy="${sunY}" r="46" fill="url(#${uid}g)"/>
-        <path d="${ridge(70, 26, seed * 1.3)}"       fill="hsl(${hue} 20% 18%)"/>
-        <path d="${ridge(88, 21, seed * 2.1 + 2)}"   fill="hsl(${hue} 22% 12%)"/>
-        <path d="${ridge(106, 15, seed * 1.7 + 4)}"  fill="hsl(${hue} 24% 7%)"/>
-      </svg>
-      <div class="origin-art-label">
-        <span class="origin-art-flag">${flagForOrigin(label)}</span>
-        <span class="origin-art-name">${escapeHtml(label)}</span>
-      </div>
-    </div>
+    <svg class="bean-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}s" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${tone(sky, 28)}"/>
+          <stop offset="100%" stop-color="${tone(sky, 15)}"/>
+        </linearGradient>
+        <radialGradient id="${uid}g">
+          <stop offset="0%" stop-color="${glow}" stop-opacity=".62"/>
+          <stop offset="45%" stop-color="${glow}" stop-opacity=".24"/>
+          <stop offset="100%" stop-color="${glow}" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="${W}" height="${H}" fill="url(#${uid}s)"/>
+      <circle cx="${sunX}" cy="${sunY}" r="44" fill="url(#${uid}g)"/>
+      <path d="${ridge(66, 24, seed * 1.3)}"      fill="${tone(ridges[0], 26)}"/>
+      <path d="${ridge(86, 18, seed * 2.1 + 2)}"  fill="${tone(ridges[1], 17)}"/>
+      <path d="${ridge(106, 12, seed * 1.7 + 4)}" fill="${tone(ridges[2], 10)}"/>
+    </svg>
   `;
-}
-
-/* Media strip for a log card: slide 1 is the generated origin scene, slide 2
-   the bag photo the user took (when there is one). Swiping is native CSS
-   scroll-snap; the dots just mirror and drive the scroll position. */
-function logMedia(origin, imageUrl) {
-  const slides = [`<div class="log-media-slide">${originArtwork(origin)}</div>`];
-  if (imageUrl) {
-    slides.push(
-      `<div class="log-media-slide">
-         <img class="log-photo" src="${escapeHtml(imageUrl)}" alt="Photo of the coffee bag" loading="lazy">
-       </div>`
-    );
-  }
-
-  const dots = slides.length > 1
-    ? `<div class="log-media-dots">${slides
-        .map((_, i) => `<button class="log-dot${i === 0 ? ' active' : ''}" type="button"
-             aria-label="Show image ${i + 1} of ${slides.length}"></button>`)
-        .join('')}</div>`
-    : '';
-
-  return `<div class="log-media">
-            <div class="log-media-track">${slides.join('')}</div>
-            ${dots}
-          </div>`;
 }
 
 /* Full-screen photo viewer. Shows the photo at its own aspect ratio; the
@@ -921,40 +1029,6 @@ function closePhotoViewer() {
 }
 
 on('btn-close-photo', 'click', () => closePhotoViewer());
-
-function wireLogMedia(card) {
-  const photo = card.querySelector('.log-photo');
-  if (photo) {
-    photo.addEventListener('click', () => openPhotoViewer(photo.src, photo.alt));
-  }
-
-  const track = card.querySelector('.log-media-track');
-  const dots = [...card.querySelectorAll('.log-dot')];
-  if (!track || dots.length < 2) return;
-
-  const currentIndex = () =>
-    track.clientWidth ? Math.round(track.scrollLeft / track.clientWidth) : 0;
-
-  const sync = () => {
-    const index = currentIndex();
-    dots.forEach((dot, i) => dot.classList.toggle('active', i === index));
-  };
-
-  let frame = 0;
-  track.addEventListener('scroll', () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      sync();
-    });
-  }, { passive: true });
-
-  dots.forEach((dot, i) => {
-    dot.addEventListener('click', () => {
-      track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
-    });
-  });
-}
 
 /* Decimal fields are type="text" inputmode="decimal", not type="number": a
    phone set to a comma locale (hu, de, ...) offers only "," on that keypad,
@@ -2291,6 +2365,7 @@ async function loadSetups() {
     activeSetupId = activeId || null;
     activeSetupName = active?.name || '';
     renderSetupChip();
+    renderRecents();       // the last grind shows only for this setup's grinder
 
     select.innerHTML = '';
     cachedSetups.forEach(setup => {
