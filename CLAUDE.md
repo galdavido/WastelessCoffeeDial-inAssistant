@@ -43,8 +43,9 @@ The tree is in README's "Project layout"; what it does not say:
   `docs/openapi.json`), the route helpers
   (`parsing.py`, `beans.py`, `setups.py`, `shots.py`), `auth.py`, DB
   bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
-  → `calibration.py` → `next_step.py` (best-shot memory, then the correction)
-  → `brewing.py` (pure, no DB) → rationale.
+  → `calibration.py` → `next_step.py` (best-recipe memory, then the correction)
+  → `brewing.py` (pure, no DB) → rationale. `taste.py` (pure) pools the tastings
+  of one recipe and learns how consistent the taster is; `next_step.py` uses it.
   `eval_harness.py` + `backtest_cli.py` measure it; `time_models.py` is the
   model interface the harness scores, and `challengers.py` the scikit-learn
   models it compares against the engine (offline only -- the web image has no

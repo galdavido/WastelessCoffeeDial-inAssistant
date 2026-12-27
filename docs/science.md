@@ -731,29 +731,107 @@ again; and any cup that tasted right ended the search, so a coffee sat at 33 wit
 4/5 while its 5/5 was three clicks finer. The coffee's own taste history
 now comes before the correction (`core/next_step.py`).
 
-**The best setting** is judged per setting (click and half gram), not per shot,
-because one lucky puck is not a recipe: more than half the shots there must have
-tasted right, and the highest mean rating of those wins, the newer on a tie.
-Tasted right but unrated counts as `unrated_right_score = 4`.
+Since engine 1.4.0 "better" and "worse" are judged from every tasting of a
+recipe ([#taste-noise](#taste-noise)), not from one cup. Before that one 4/5
+started an experiment, one 5/5 outranked three 4/5s, and one sour cup ruled a
+setting out for good.
 
-- **Back to the best.** The last shot, at another setting, did not taste right
-  or was rated lower: the recipe is the best shot's own grind, dose, yield,
+**The best recipe** is a recipe, not a click: the same grind at 1:2 and at 1:2.3
+are two. More than half its tastings must have been right, its recent ones must
+not be off, and its ratio must be one the engine would recommend. The most tasted one
+leads (then the higher mean, then the older), and another takes over only if it
+beats it. Tasted right but unrated counts as `unrated_right_score = 4`.
+
+- **Back to the best.** The last shot was another recipe, and the best beats it,
+  its taste is off, it has had its fair trial (`fair_trial_tastings = 2`, one
+  more while it looks better than the best), or it missed the time band with no
+  taste to speak for it. The recipe is the best shot's own grind, dose, yield,
   temperature and time, the grind carried to another dose with `γ` if asked.
-- **A small experiment.** The last shot was at the best setting, tasted right and
-  was rated, but nothing there reached 5/5: the recipe moves the grind
-  `experiment_steps = 1` and holds everything else. It tries the side toward the
-  middle of the time band first, then the other, never a setting this coffee has
-  already been pulled at, so the search ends by itself. One step is inside one
-  shot's time noise ([#deadband](#deadband)): this is judged by the cup, and a
-  wrong step costs one shot, after which the recipe goes back. Not while
-  the coffee is degassing, nor when the ratio or dose is already off.
-- **Keep it.** The last shot tasted right at a best setting that has reached 5/5:
-  the recipe is that 5/5 shot's own, yield and temperature included.
-- **Otherwise** the ordinary correction, including when a shot fails *at* the
-  best setting.
+  Otherwise that recipe gets another cup.
+- **A small experiment.** The best is confirmed and the last cup of it rated, but
+  its good cups average under `top_rating = 4.5`. First a recipe that once scored
+  higher but has not proved it; then the grind `experiment_steps = 1` to the side
+  nearer the middle of the time band, then the other side, everything else held;
+  then a side that failed only once and mildly. One step is inside one shot's
+  time noise ([#deadband](#deadband)): this is judged by the cup. Not while the
+  coffee is degassing, nor when the ratio or dose is already off.
+- **Ruled out** is a recipe with a clear complaint or a finished trial. One mild
+  bad cup sends the recipe back but rules nothing out. Every recipe tried
+  against the best reaches a limit, so the search ends.
+- **Keep it.** The best is confirmed and at the top: the recipe is its best
+  shot's own, yield and temperature included.
+- **Otherwise** the correction, or the same shot once more.
 
 The first two are labelled on the recipe, and the guardrails apply to all. Memory is per
 coffee and per setup; it does not know a new bag of the same coffee from the old.
+
+### 5.13 Taste is a noisy measurement too {#taste-noise}
+
+What someone ate or drank before changes what they taste, and nobody compares
+reliably with a cup from memory. So one tasting is treated like one shot time: a
+reading with noise, pooled with the other tastings of the same recipe
+(`core/taste.py`).
+
+**One recipe** is the same coffee, click and dose, prepared the same way, with
+ratios within 0.1 and temperatures within 0.5 C. Nobody stops a shot on the gram,
+so a ratio within 0.1 of one the engine itself recommends (1:1.8, 1:2, 1:2.3)
+counts as that one, both here and when a recipe is repeated: otherwise each
+shot's overshoot would become the next target. For the same reason the ratio
+band has 0.05 of slack. The last two are tighter than
+the grind fit needs, because the taste levers move 0.2-0.3 and 1 C, and
+tastings from before such a step must not count against the new recipe.
+
+**Two scales.** The taste score runs from -2 (very sour) to +2 (very bitter).
+Drying adds one toward bitter, except beside sour, where it is a channeling sign
+([#channeling-detection](#channeling-detection)). Quality runs from 1 to 5: the
+rating of a cup that tasted right (4 if unrated), at most 3 beside a mild
+complaint, at most 2 beside a clear one (very sour, very bitter, bitter and
+drying); unrated complaints count as 3 and 1.
+
+**The estimate** is a normal prior updated by `n` tastings with noise `s`:
+
+    precision = 1/sd0^2 + n/s^2
+    mean      = (mean0/sd0^2 + sum/s^2) / precision
+
+A recipe is *off* when its taste is beyond 0.5 on one side with probability
+0.65, *confirmed* when it is within 0.5 with that probability and at least half
+its tastings were balanced. A rating of 2 or less without a taste gives no
+direction, but it keeps a recipe from being confirmed. One recipe *beats* another when its quality is
+higher with probability 0.85.
+
+A taste right at the edge never passes the 0.65 test however often it is
+reported, so after `unclear_limit_tastings = 5` the majority decides. Sour and
+bitter in turn is the exception: no recipe change answers that, so the advice is
+to look at the puck preparation.
+
+**The noise is the taster's own**, pooled from repeats of any recipe on the setup
+and shrunk like the shot noise ([#deadband](#deadband)):
+`s = sqrt((ss + 8 * 0.8^2) / (df + 8))`, at least 0.5, for taste and rating
+separately.
+
+| Taster | `s` | A mild "sour" acts after |
+|---|---|---|
+| New | 0.8 | 2 tastings |
+| Consistent (about 6 agreeing repeats) | 0.6 | 1 |
+| Inconsistent | 1.0 | 3 |
+
+"Very sour", "very bitter" and "bitter and drying" act at once for all three.
+
+Every number here is a judgment call, not a literature value.
+
+**What it buys, in simulation** (`tests/_taste_sim.py`, 1500 coffees of 20 shots,
+2026-12-27). `σ` is how far a reported taste and rating stray from the truth; a
+wrong move leaves a recipe that truly tastes balanced for a worse one.
+
+| `σ` | Wrong moves per coffee, 1.3.0 → 1.4.0 | Shots before the first good one | Mean true quality |
+|---|---|---|---|
+| 0.4 | 2.2 → 0.6 | 6.9 → 7.5 | 4.18 → 4.29 |
+| 0.8 | 2.7 → 1.2 | 7.3 → 7.8 | 4.03 → 4.10 |
+| 1.2 | 2.7 → 1.3 | 7.6 → 8.1 | 3.98 → 4.04 |
+
+So it holds on to a good recipe far better, finds one about half a shot later, and
+the cups are on average only slightly better. The taster is simulated: this shows
+the rules do what they are meant to, not that the constants fit a real palate.
 
 ---
 

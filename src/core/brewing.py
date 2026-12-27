@@ -201,12 +201,127 @@ CONSTANTS: dict[str, Constant] = {
         "what a shot that tasted right but was not rated counts as when a "
         "coffee's settings are compared",
     ),
+    "top_rating": Constant(
+        4.5,
+        "rating",
+        "HEURISTIC",
+        "#best-shot",
+        "a recipe whose good cups average this has nothing left to search for",
+    ),
+    "fair_trial_tastings": Constant(
+        2.0,
+        "tastings",
+        "HEURISTIC",
+        "#best-shot",
+        "what a recipe gets to beat the best, plus one while it looks better; "
+        "this is what makes the search end",
+    ),
     "experiment_steps": Constant(
         1.0,
         "steps",
         "HEURISTIC",
         "#best-shot",
         "how far the experiment moves the grind from a good setting",
+    ),
+    "taste_noise_prior": Constant(
+        0.8,
+        "scale steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far one tasting, or one rating, lands from what this taster "
+        "would say of the same recipe on average",
+    ),
+    "taste_noise_prior_weight": Constant(
+        8.0,
+        "df",
+        "HEURISTIC",
+        "#taste-noise",
+        "repeat tastings at which the measured scatter and the prior weigh equally",
+    ),
+    "taste_noise_floor": Constant(
+        0.5,
+        "scale steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "agreement on a five-step scale never proves a taster has no noise",
+    ),
+    "taste_prior_sd": Constant(
+        1.0,
+        "taste steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far from balanced a recipe may plausibly sit before any tasting",
+    ),
+    "taste_off_threshold": Constant(
+        0.5,
+        "taste steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "where balanced ends and sour or bitter begins",
+    ),
+    "taste_confidence": Constant(
+        0.65,
+        "probability",
+        "HEURISTIC",
+        "#taste-noise",
+        "how sure the taste must be before it moves or settles a recipe",
+    ),
+    "taste_window_days": Constant(
+        14.0,
+        "days",
+        "HEURISTIC",
+        "#taste-noise",
+        "tastings further apart than this describe a different, older coffee",
+    ),
+    "ratio_band_tolerance": Constant(
+        0.05,
+        "ratio",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far past the ratio band still counts as inside it: under a gram, "
+        "which is what a kitchen scale and the last drips are worth",
+    ),
+    "unclear_limit_tastings": Constant(
+        5.0,
+        "tastings",
+        "HEURISTIC",
+        "#taste-noise",
+        "tastings after which an unclear recipe is settled by the majority",
+    ),
+    "recipe_ratio_tolerance": Constant(
+        0.1,
+        "ratio",
+        "HEURISTIC",
+        "#taste-noise",
+        "yields this close are one recipe; the taste lever moves further",
+    ),
+    "recipe_temp_tolerance_c": Constant(
+        0.5,
+        "C",
+        "HEURISTIC",
+        "#taste-noise",
+        "temperatures this close are one recipe; the taste lever moves 1 C",
+    ),
+    "quality_prior_mean": Constant(
+        3.5,
+        "rating",
+        "HEURISTIC",
+        "#taste-noise",
+        "what an untasted recipe is assumed to be worth",
+    ),
+    "quality_prior_sd": Constant(
+        1.0,
+        "rating",
+        "HEURISTIC",
+        "#taste-noise",
+        "how widely recipes differ in quality",
+    ),
+    "quality_confidence": Constant(
+        0.85,
+        "probability",
+        "HEURISTIC",
+        "#taste-noise",
+        "how sure one recipe must be of being better before it displaces another",
     ),
     "temp_tolerance_c": Constant(
         1.0,
@@ -367,6 +482,23 @@ class ShotRecord:
     roast_level_ord: int | None = None
 
 
+Verdict = Literal["off", "confirmed", "promising", "unclear", "scattered", "untasted"]
+
+
+@dataclass(frozen=True)
+class TasteReading:
+    """What the tastings of one recipe add up to -- docs/science.md#taste-noise."""
+
+    verdict: Verdict
+    # -1 sour, +1 bitter; 0 unless the verdict is "off".
+    side: int = 0
+    # At least half of the bitter-side tastings were drying too.
+    drying: bool = False
+    tastings: int = 0
+    # How many of the tastings were on `side`.
+    agreeing: int = 0
+
+
 @dataclass(frozen=True)
 class Target:
     """The espresso target band."""
@@ -439,6 +571,40 @@ def brew_ratio(shot: ShotRecord) -> float | None:
     if shot.dose_g <= 0 or shot.yield_g is None or shot.yield_g <= 0:
         return None
     return shot.yield_g / shot.dose_g
+
+
+def ratio_in_band(ratio: float, target: Target) -> bool:
+    """Inside the ratio band, give or take what a scale can tell."""
+    slack = value_of("ratio_band_tolerance")
+    return target.ratio_lo - slack <= ratio <= target.ratio_hi + slack
+
+
+def longer_ratio(target: Target) -> float:
+    """Where the sour lever takes the ratio."""
+    return min(target.ratio_aim * 1.15, target.ratio_hi)
+
+
+def shorter_ratio(target: Target) -> float:
+    """Where the bitter lever takes the ratio."""
+    return max(target.ratio_aim * 0.9, target.ratio_lo)
+
+
+def recipe_ratio(shot: ShotRecord) -> float | None:
+    """The ratio this shot was meant to have -- docs/science.md#taste-noise.
+
+    Nobody stops a shot on the gram, so a ratio close to one the engine itself
+    recommends counts as that one. Repeating the measured yield instead would
+    carry each shot's overshoot into the next target. Any other ratio is the
+    user's own and is kept.
+    """
+    ratio = brew_ratio(shot)
+    if ratio is None:
+        return None
+    meant = (shorter_ratio(ESPRESSO), ESPRESSO.ratio_aim, longer_ratio(ESPRESSO))
+    nearest = min(meant, key=lambda m: abs(m - ratio))
+    if abs(nearest - ratio) <= value_of("recipe_ratio_tolerance"):
+        return nearest
+    return ratio
 
 
 def normalised_time(shot: ShotRecord) -> float | None:
@@ -1054,6 +1220,27 @@ def tasted_right(shot: ShotRecord) -> bool:
     return shot.rating is not None and shot.rating >= 4
 
 
+def face_value(shot: ShotRecord) -> TasteReading:
+    """One shot's taste as if it were certain, for callers without a history."""
+    offset = taste_offset(shot.taste_axis) or 0
+    if offset < 0:
+        return TasteReading("off", side=-1, tastings=1, agreeing=1)
+    if offset > 0 or shot.astringent:
+        return TasteReading(
+            "off", side=1, drying=bool(shot.astringent), tastings=1, agreeing=1
+        )
+    if tasted_right(shot):
+        return TasteReading("confirmed", tastings=1)
+    return TasteReading("untasted")
+
+
+def _times(count: int) -> str:
+    """How often a taste came back, for a note; nothing for a single cup."""
+    if count <= 1:
+        return ""
+    return " twice at this recipe" if count == 2 else f" {count} times at this recipe"
+
+
 def fresh_note(days_since_roast: int | None) -> str | None:
     """The moving-target warning for coffee still degassing, or None.
 
@@ -1081,6 +1268,7 @@ def correct(
     gamma: float = 0.0,
     noise_ln: float | None = None,
     replicates: Sequence[ShotRecord] = (),
+    taste: TasteReading | None = None,
 ) -> Recipe:
     """Propose the next recipe from the last measured shot.
 
@@ -1101,7 +1289,13 @@ def correct(
     setting is only named when the gap to the target is bigger than the
     per-shot scatter ``noise_ln`` allows for that many shots -- otherwise the
     advice is to pull it again (docs/science.md#deadband).
+
+    ``taste`` is what this recipe's tastings add up to
+    (docs/science.md#taste-noise). Left out, the last shot is taken at its word.
     """
+    if taste is None:
+        taste = face_value(last)
+    repeatable = taste.verdict in ("confirmed", "promising", "unclear")
     notes: list[str] = []
     dose = last.dose_g if dose_g is None else dose_g
     dose_changed = abs(dose - last.dose_g) >= value_of("dose_pair_min_diff_g")
@@ -1139,9 +1333,9 @@ def correct(
         if machine.temp_controllable
         else None
     )
-    if temp is not None and last.brew_temp_c is not None and tasted_right(last):
+    if temp is not None and last.brew_temp_c is not None and repeatable:
         # "Keep it the same" includes the temperature: the roast's band is a
-        # starting point, not a reason to move a cup that was right.
+        # starting point, not a reason to move a recipe that is being repeated.
         temp = last.brew_temp_c
 
     fresh_warning = fresh_note(days_since_roast)
@@ -1163,9 +1357,16 @@ def correct(
         base.update(overrides)
         return Recipe(**base)  # type: ignore[arg-type]
 
+    def repeat(**overrides: object) -> Recipe:
+        """The same shot again: its own ratio, not the textbook one."""
+        meant = recipe_ratio(last)
+        if meant is not None:
+            overrides.setdefault("yield_g", round(meant * dose, 1))
+        return build(grind_note=notes[-1], **overrides)
+
     # 1. Ratio first: it is measured, not inferred, and T_r normalises it out
     #    of the time comparison anyway.
-    if ratio is not None and not (target.ratio_lo <= ratio <= target.ratio_hi):
+    if ratio is not None and not ratio_in_band(ratio, target):
         notes.append(
             f"your ratio was 1:{ratio:.1f}; aiming for 1:{target.ratio_aim:g} "
             f"first, since that is the number you measured directly"
@@ -1184,7 +1385,7 @@ def correct(
             grind is not None
             and not (tr_lo <= tr <= tr_hi)
             and not dose_changed
-            and tasted_right(last)
+            and taste.verdict in ("confirmed", "promising")
         ):
             # The time band is a taste convention, not a physical optimum: a
             # fast shot that tastes balanced is a valid operating point, and
@@ -1192,14 +1393,13 @@ def correct(
             # regime (docs/science.md#ratio-espresso). Keep what worked.
             notes.append(
                 f"your shot ran {'long' if tr > tr_hi else 'fast'} for the usual "
-                f"range but tasted right, and the cup is the target, not the "
+                f"range but this recipe tasted right, and the cup is the target, not the "
                 f"clock -- keep the setting and repeat it"
             )
             own = round(last.time_s) if last.time_s is not None else None
-            return build(
+            return repeat(
                 target_time_lo_s=own if own is not None else target.time_lo,
                 target_time_s=own if own is not None else target.time_hi,
-                grind_note=notes[-1],
             )
         if (
             grind is not None
@@ -1217,7 +1417,7 @@ def correct(
                 f"than shots at one setting normally vary -- pull the same shot "
                 f"again before changing the grind"
             )
-            return build(grind_note=notes[-1])
+            return repeat()
         if grind is not None and not (tr_lo <= tr <= tr_hi):
             tr_aim = (tr_lo + tr_hi) / 2
             proposed = solve_grind(grind, tr, tr_aim, beta)
@@ -1256,14 +1456,14 @@ def correct(
     # 3. Time is fine but it does not taste right. Ratio and grind first,
     #    temperature last: on its own, brew temperature barely moves what is
     #    extracted (docs/science.md#temp-by-roast).
-    offset = taste_offset(last.taste_axis)
-    if offset:
-        if offset < 0:  # sour: under-extracted
-            longer = min(target.ratio_aim * 1.15, target.ratio_hi)
-            if ratio is None or ratio < longer - 0.05:
+    if taste.verdict == "off":
+        times = _times(taste.agreeing)
+        if taste.side < 0:  # sour: under-extracted
+            longer = longer_ratio(target)
+            if ratio is None or ratio < longer - value_of("recipe_ratio_tolerance"):
                 notes.append(
-                    "tasted sour with the timing on target, so let it run a "
-                    "little longer rather than changing the grind"
+                    f"tasted sour{times} with the timing on target, so let it run a "
+                    f"little longer rather than changing the grind"
                 )
                 return build(yield_g=round(longer * dose, 1))
             if machine.temp_controllable and temp is not None and temp < temp_hi:
@@ -1286,26 +1486,27 @@ def correct(
             )
             return build()
         # bitter
-        if not last.astringent:
+        if not taste.drying:
             # Bitter without astringency is usually roast character, not
             # over-extraction. Moving the grind here is the most common false
             # correction in dial-in advice. See docs/science.md#taste-mapping.
-            shorter = max(target.ratio_aim * 0.9, target.ratio_lo)
+            shorter = shorter_ratio(target)
             notes.append(
-                "bitter but not drying, which usually means roast character "
+                f"bitter{times} but not drying, which usually means roast character "
                 "rather than over-extraction -- shortening the shot instead of "
                 "touching the grind"
             )
             return build(yield_g=round(shorter * dose, 1))
         if grind is not None:
             notes.append(
-                "drying and bitter with the timing on target: one step coarser"
+                f"drying{times} with the timing in band: over-extracted, so one "
+                f"step coarser"
             )
             return build(
                 grind_clicks=snap_to_step(finer_by(grind, -1, grinder), grinder),
                 grind_note=notes[-1],
             )
-        shorter = max(target.ratio_aim * 0.9, target.ratio_lo)
+        shorter = shorter_ratio(target)
         if ratio is None or ratio > shorter + 0.05:
             notes.append("drying and bitter: over-extracted, so stop it a bit sooner")
             return build(yield_g=round(shorter * dose, 1))
@@ -1318,39 +1519,39 @@ def correct(
         )
         return build()
 
-    if last.taste_axis is None or last.taste_axis == "balanced":
-        # Nothing above moved a number, and no taste says which way to go.
-        # Only a drying cup is a direction on its own (over-extracted,
-        # whatever the rating).
-        if last.astringent and grind is not None:
-            if last.taste_axis is None:
-                notes.append(
-                    "drying with no taste given: over-extracted, so one step coarser"
-                )
-            else:
-                notes.append(
-                    "balanced but drying with the timing in band: "
-                    "over-extracted, so one step coarser"
-                )
-            return build(
-                grind_clicks=snap_to_step(finer_by(grind, -1, grinder), grinder),
-                grind_note=notes[-1],
-            )
-        if last.taste_axis is None and last.rating is not None and last.rating <= 2:
+    # Nothing above moved a number, so the next shot is the same one again.
+    if taste.verdict == "untasted":
+        if last.rating is not None and last.rating <= 2:
             notes.append(
                 "rated low, but without a taste there is no telling which way "
                 "to go -- mark it sour or bitter next time"
             )
-            return build(grind_note=notes[-1])
-        if last.taste_axis is None and (last.rating is None or last.rating < 4):
+        else:
             notes.append(
                 "no taste given -- if it tasted good, repeat it; if not, mark "
                 "how it tasted so the next step has a direction"
             )
-            return build(grind_note=notes[-1])
-
-    notes.append("this one looks on target -- keep it the same and repeat it")
-    return build(grind_note=notes[-1])
+    elif taste.verdict == "promising":
+        notes.append("this one is promising -- repeat it once more before trusting it")
+    elif taste.verdict == "unclear":
+        notes.append(
+            "the taste is not clear enough yet to change anything -- pull the "
+            "same shot again, since "
+            + (
+                "a single cup can mislead"
+                if taste.tastings <= 1
+                else "the cups so far disagree"
+            )
+        )
+    elif taste.verdict == "scattered":
+        notes.append(
+            "this recipe has tasted sour and bitter in turn, so another setting "
+            "will not settle it -- look at the puck preparation first, and "
+            "repeat the same recipe"
+        )
+    else:
+        notes.append("this one looks on target -- keep it the same and repeat it")
+    return repeat()
 
 
 def resistance_disagreement(
@@ -1875,7 +2076,7 @@ def apply_guardrails(
     # --- ratio / yield -------------------------------------------------
     if target is not None and yield_g is not None and dose > 0:
         ratio = yield_g / dose
-        if ratio < target.ratio_lo or ratio > target.ratio_hi:
+        if not ratio_in_band(ratio, target):
             ratio = min(max(ratio, target.ratio_lo), target.ratio_hi)
             yield_g = round(ratio * dose, 1)
             hits.append("ratio_out_of_band")
