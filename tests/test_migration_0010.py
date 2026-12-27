@@ -7,14 +7,11 @@ the server DATABASE_URL names, so the shared test database stays at head.
 
 from __future__ import annotations
 
-import os
 import unittest
-import uuid
 
-from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import inspect, text
 
-from _db import refuse_live_database
+from _db import MigrationTestCase
 
 DROPPED = {
     "brew_setups": ["method"],
@@ -23,56 +20,16 @@ DROPPED = {
 }
 
 
-@unittest.skipUnless(os.getenv("DATABASE_URL"), "needs DATABASE_URL")
-class TestMigration0010(unittest.TestCase):
-    def setUp(self) -> None:
-        self.original = os.environ["DATABASE_URL"]
-        refuse_live_database(self.original)
-        self.name = f"wcda_mig_{uuid.uuid4().hex[:8]}"
-        server = make_url(self.original)
-        self.admin = create_engine(server, isolation_level="AUTOCOMMIT")
-        with self.admin.connect() as conn:
-            conn.execute(text(f'CREATE DATABASE "{self.name}"'))
-        self.url = server.set(database=self.name)
-        os.environ["DATABASE_URL"] = self.url.render_as_string(hide_password=False)
-        self.engine = create_engine(self.url)
-
-    def tearDown(self) -> None:
-        os.environ["DATABASE_URL"] = self.original
-        self.engine.dispose()
-        with self.admin.connect() as conn:
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{self.name}"'))
-        self.admin.dispose()
-
-    def _migrate(self, direction: str, revision: str) -> None:
-        from alembic import command
-
-        from core.db_bootstrap import (
-            _alembic_config,  # pyright: ignore[reportPrivateUsage]
-        )
-
-        getattr(command, direction)(_alembic_config(), revision)
-
-    def _columns(self, table: str) -> dict[str, bool]:
-        return {
-            c["name"]: c["nullable"] for c in inspect(self.engine).get_columns(table)
-        }
-
-    def _version(self) -> str:
-        with self.engine.connect() as conn:
-            return conn.execute(
-                text("SELECT version_num FROM alembic_version")
-            ).scalar_one()
-
+class TestMigration0010(MigrationTestCase):
     def _refused(self, insert: str, named: str) -> None:
-        self._migrate("upgrade", "0009")
+        self.migrate("upgrade", "0009")
         with self.engine.begin() as conn:
             conn.execute(text(insert))
         with self.assertRaises(RuntimeError) as caught:
-            self._migrate("upgrade", "0010")
+            self.migrate("upgrade", "0010")
         self.assertIn(named, str(caught.exception))
-        self.assertEqual(self._version(), "0009")
-        self.assertIn("method", self._columns("brew_setups"))
+        self.assertEqual(self.version(), "0009")
+        self.assertIn("method", self.columns("brew_setups"))
 
     def test_refuses_when_non_espresso_equipment_exists(self) -> None:
         self._refused(
@@ -112,29 +69,29 @@ class TestMigration0010(unittest.TestCase):
 
     def test_espresso_and_unset_methods_pass(self) -> None:
         """What the live databases hold: the guard must let it through."""
-        self._migrate("upgrade", "0009")
+        self.migrate("upgrade", "0009")
         self._setup_rows(None, "espresso")
-        self._migrate("upgrade", "0010")
-        self.assertEqual(self._version(), "0010")
+        self.migrate("upgrade", "0010")
+        self.assertEqual(self.version(), "0010")
 
     def test_refuses_on_a_non_espresso_method(self) -> None:
-        self._migrate("upgrade", "0009")
+        self.migrate("upgrade", "0009")
         self._setup_rows(None, "pourover")
         with self.assertRaises(RuntimeError) as caught:
-            self._migrate("upgrade", "0010")
+            self.migrate("upgrade", "0010")
         self.assertIn("brew_setups.method=1", str(caught.exception))
-        self.assertEqual(self._version(), "0009")
+        self.assertEqual(self.version(), "0009")
 
     def test_upgrade_drops_and_downgrade_restores(self) -> None:
-        self._migrate("upgrade", "0010")
+        self.migrate("upgrade", "0010")
         for table, columns in DROPPED.items():
-            present = self._columns(table)
+            present = self.columns(table)
             for column in columns:
                 self.assertNotIn(column, present, f"{table}.{column}")
 
-        self._migrate("downgrade", "0009")
+        self.migrate("downgrade", "0009")
         for table, columns in DROPPED.items():
-            present = self._columns(table)
+            present = self.columns(table)
             for column in columns:
                 self.assertTrue(present.get(column), f"{table}.{column} nullable")
         checks = {

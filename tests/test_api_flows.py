@@ -12,8 +12,10 @@ and from any rows already in the database.
 from __future__ import annotations
 
 import io
+import tempfile
 from contextlib import ExitStack
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -206,7 +208,7 @@ class TestScanAndPull(FlowTestCase):
         self.assertEqual(
             latest["image_url"], f"/api/log-images/{scan['coffee_data']['image_name']}"
         )
-        image = self.client.get(latest["image_url"])
+        image = self.api.get(latest["image_url"])
         self.assertEqual(image.status_code, 200)
 
         shots = self.ok(self.api.get(f"/api/beans/{coffee['bean_id']}/shots"))
@@ -1235,3 +1237,40 @@ class TestRestructuredRoutes(FlowTestCase):
             json={"type": "kettle", "brand": "x", "model": "y"},
         )
         self.assertEqual(response.status_code, 422)
+
+
+class TestPhotoOwnership(FlowTestCase):
+    def test_only_the_owner_can_open_a_photo(self) -> None:
+        self.make_setup()
+        url = f"/api/log-images/{self.scan()['coffee_data']['image_name']}"
+        mine = self.api.get(url)
+        self.assertEqual(mine.status_code, 200)
+        # Asked for again each time, so none is shown after signing out.
+        self.assertEqual(mine.headers["cache-control"], "private, no-cache")
+        self.assertEqual(self.another_user().get(url).status_code, 404)
+
+    def test_a_shot_cannot_claim_another_users_photo(self) -> None:
+        self.make_setup()
+        name = self.scan()["coffee_data"]["image_name"]
+        other = self.another_user()
+        self.make_setup(other)
+        self.ok(
+            other.post(
+                "/api/feedback",
+                json={"coffee_data": dict(_COFFEE), "image_name": name},
+            )
+        )
+        self.assertIsNone(self.only_coffee(other)["latest_log"]["image_name"])
+
+    def test_a_photo_nobody_could_be_recorded_for_is_not_kept(self) -> None:
+        """Otherwise it could never be found again to delete."""
+        self.make_setup()
+        with (
+            patch("core.routes.recipe.record_upload", side_effect=RuntimeError),
+            patch("core.routes.recipe.uploads_dir") as folder,
+            tempfile.TemporaryDirectory() as empty,
+        ):
+            folder.return_value = Path(empty)
+            body = self.scan()
+            self.assertEqual(list(Path(empty).iterdir()), [])
+        self.assertIsNone(body["coffee_data"].get("image_name"))

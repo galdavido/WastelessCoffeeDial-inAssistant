@@ -78,7 +78,7 @@ class TestProjectConventions(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node not available")
-        for name in ("app.js", "sw.js"):
+        for name in ("app.js", "sound.js", "sw.js"):
             path = _ROOT / "src" / "web" / "static" / name
             result = subprocess.run(
                 [node, "--check", str(path)], capture_output=True, text=True

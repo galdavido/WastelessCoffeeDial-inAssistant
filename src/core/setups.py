@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import or_
+from sqlalchemy.orm import Query, Session
+
 from database.models import AppSetting, BrewSetup, Equipment, as_float
+
+from .auth import auth_mode
 
 DEFAULT_DOSE_G = 16.0
 
@@ -38,6 +43,18 @@ def ensure_default_equipment(db: Any) -> tuple[Any, Any]:
     db.refresh(grinder)
     db.refresh(machine)
     return grinder, machine
+
+
+def visible_equipment(db: Session, owner: str) -> Query[Equipment]:
+    """The entries this user may see and build a setup from.
+
+    Friends share one catalogue. Strangers do not: an entry is free text, and
+    nobody moderates it.
+    """
+    query = db.query(Equipment)
+    if auth_mode() == "accounts":
+        query = query.filter(or_(Equipment.owner.is_(None), Equipment.owner == owner))
+    return query
 
 
 def serialize_equipment(item: Equipment, owner: str | None = None) -> dict[str, Any]:

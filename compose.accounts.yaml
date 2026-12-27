@@ -1,0 +1,76 @@
+# Try-out stack for accounts mode: sign in with a code sent by e-mail. Usage:
+#   WCDA_AUTH_SECRET=$(openssl rand -hex 32) \
+#     docker compose -f compose.accounts.yaml up -d --build
+# then open http://localhost:8084 on this machine. WCDA_MAIL=log, so the code
+# is in `docker compose -f compose.accounts.yaml logs web`, not in an inbox.
+#
+# For trying it out only, on data that may be thrown away: no backups, and
+# whoever reads the log can sign in as anyone. Never switch the dev stack to
+# accounts mode instead: its history belongs to `owner` and would seem to vanish.
+name: wcda-accounts
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-barista}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-barista_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-barista} -d ${POSTGRES_DB:-barista_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+    # A name that exists on this network only; see compose.yaml for why.
+    networks:
+      default:
+        aliases:
+          - wcda-accounts-db
+
+  web:
+    init: true
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-barista}:${POSTGRES_PASSWORD}@wcda-accounts-db:5432/${POSTGRES_DB:-barista_db}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in .env}
+      WEB_PORT: "8080"
+      LOG_IMAGES_DIR: /app/data/log_images
+      PYTHONUNBUFFERED: "1"
+      # Fixed here rather than read from .env, which the other stacks share.
+      WCDA_AUTH_MODE: accounts
+      WCDA_MAIL: log
+      WCDA_INVITED_EMAILS: "*"
+      # Switches the report form on. WCDA_MAIL=log never mails to it.
+      WCDA_REPORTS_TO: reports@example.com
+      WCDA_CONTACT_EMAIL: help@example.com
+      WCDA_AUTH_SECRET: ${WCDA_AUTH_SECRET:?set WCDA_AUTH_SECRET, 32+ characters}
+    depends_on:
+      db:
+        condition: service_healthy
+    # Loopback only. The session cookie is Secure: browsers accept that on
+    # http://localhost, but not on a LAN address.
+    ports:
+      - "127.0.0.1:8084:8080"
+    read_only: true
+    volumes:
+      - log_images:/app/data/log_images
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 768m
+
+volumes:
+  postgres_data:
+  log_images:
