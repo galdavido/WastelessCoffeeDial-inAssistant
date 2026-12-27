@@ -74,7 +74,7 @@ from .retrieval import (
 
 # Stored with every recommendation, so a backtest can tell engines apart.
 # Bump it whenever a change can move a recipe number or the advice.
-ENGINE_VERSION = "1.3.0"
+ENGINE_VERSION = "1.4.0"
 
 
 @dataclass(frozen=True)
@@ -201,6 +201,7 @@ def recommend(
             days_since_roast=days,
             roast_level_ord=roast_ord,
             dose_g=dose_g,
+            setup_history=history,
         )
         basis = "calibrated" if calibration.is_fitted else "history"
     else:

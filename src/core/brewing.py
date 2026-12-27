@@ -201,6 +201,21 @@ CONSTANTS: dict[str, Constant] = {
         "what a shot that tasted right but was not rated counts as when a "
         "coffee's settings are compared",
     ),
+    "top_rating": Constant(
+        4.5,
+        "rating",
+        "HEURISTIC",
+        "#best-shot",
+        "a recipe whose good cups average this has nothing left to search for",
+    ),
+    "fair_trial_tastings": Constant(
+        2.0,
+        "tastings",
+        "HEURISTIC",
+        "#best-shot",
+        "what a recipe gets to beat the best, plus one while it looks better; "
+        "this is what makes the search end",
+    ),
     "experiment_steps": Constant(
         1.0,
         "steps",

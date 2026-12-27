@@ -731,26 +731,35 @@ again; and any cup that tasted right ended the search, so a coffee sat at 33 wit
 4/5 while its 5/5 was three clicks finer. The coffee's own taste history
 now comes before the correction (`core/next_step.py`).
 
-**The best setting** is judged per setting (click and half gram), not per shot,
-because one lucky puck is not a recipe: more than half the shots there must have
-tasted right, and the highest mean rating of those wins, the newer on a tie.
-Tasted right but unrated counts as `unrated_right_score = 4`.
+Since engine 1.4.0 "better" and "worse" are judged from every tasting of a
+recipe ([#taste-noise](#taste-noise)), not from one cup. Before that one 4/5
+started an experiment, one 5/5 outranked three 4/5s, and one sour cup ruled a
+setting out for good.
 
-- **Back to the best.** The last shot, at another setting, did not taste right
-  or was rated lower: the recipe is the best shot's own grind, dose, yield,
+**The best recipe** is a recipe, not a click: the same grind at 1:2 and at 1:2.3
+are two. More than half its tastings must have been right. The most tasted one
+leads (then the higher mean, then the older), and another takes over only if it
+beats it. Tasted right but unrated counts as `unrated_right_score = 4`.
+
+- **Back to the best.** The last shot was another recipe, and the best beats it,
+  its taste is off, it has had its fair trial (`fair_trial_tastings = 2`, one
+  more while it looks better than the best), or it missed the time band with no
+  taste to speak for it. The recipe is the best shot's own grind, dose, yield,
   temperature and time, the grind carried to another dose with `γ` if asked.
-- **A small experiment.** The last shot was at the best setting, tasted right and
-  was rated, but nothing there reached 5/5: the recipe moves the grind
-  `experiment_steps = 1` and holds everything else. It tries the side toward the
-  middle of the time band first, then the other, never a setting this coffee has
-  already been pulled at, so the search ends by itself. One step is inside one
-  shot's time noise ([#deadband](#deadband)): this is judged by the cup, and a
-  wrong step costs one shot, after which the recipe goes back. Not while
-  the coffee is degassing, nor when the ratio or dose is already off.
-- **Keep it.** The last shot tasted right at a best setting that has reached 5/5:
-  the recipe is that 5/5 shot's own, yield and temperature included.
-- **Otherwise** the ordinary correction, including when a shot fails *at* the
-  best setting.
+  Otherwise that recipe gets another cup.
+- **A small experiment.** The best is confirmed and the last cup of it rated, but
+  its good cups average under `top_rating = 4.5`. First a recipe that once scored
+  higher but has not proved it; then the grind `experiment_steps = 1` to the side
+  nearer the middle of the time band, then the other side, everything else held;
+  then a side that failed only once and mildly. One step is inside one shot's
+  time noise ([#deadband](#deadband)): this is judged by the cup. Not while the
+  coffee is degassing, nor when the ratio or dose is already off.
+- **Ruled out** is a recipe with a clear complaint or a finished trial. One mild
+  bad cup sends the recipe back but rules nothing out. Every recipe reaches a
+  limit, so the search ends.
+- **Keep it.** The best is confirmed and at the top: the recipe is its best
+  shot's own, yield and temperature included.
+- **Otherwise** the correction, or the same shot once more.
 
 The first two are labelled on the recipe, and the guardrails apply to all. Memory is per
 coffee and per setup; it does not know a new bag of the same coffee from the old.

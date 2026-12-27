@@ -205,6 +205,7 @@ def direction_agreement(
             days_since_roast=after.days_since_roast,
             roast_level_ord=before.roast_level_ord,
             dose_g=after.dose_g,
+            setup_history=past,
         )
         if recipe.grind_clicks is None:
             continue

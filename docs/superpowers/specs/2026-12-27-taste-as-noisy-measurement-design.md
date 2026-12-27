@@ -138,7 +138,7 @@ B when P(A > B) >= 0.85. Memory groups by the recipe rules above, without the
 ### Choosing the best
 
 Candidates are recipes where more than half the tastings were right (as
-today). Start from the most tasted, then the higher mean, then the newer;
+today). Start from the most tasted, then the higher mean, then the older;
 another candidate replaces it only if it beats it. So for a new taster one 5/5
 does not displace two 4/5s, but two 5/5s do. A lone 5/5 is not forgotten: it is
 the next experiment.
