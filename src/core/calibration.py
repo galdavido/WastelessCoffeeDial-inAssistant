@@ -322,7 +322,7 @@ def slope_fit_ready(n_eff: int, span: float, caps: GrinderCaps) -> bool:
     fit view reads the same predicate, so it never draws a fit that did not
     happen. docs/science.md#shrinkage.
     """
-    min_span = value_of("min_fit_span_steps") * (caps.step_clicks or 1.0)
+    min_span = value_of("min_fit_span_steps") * (caps.move_clicks or 1.0)
     return n_eff >= value_of("min_fit_settings") and span >= min_span
 
 

@@ -87,8 +87,16 @@ class RecipeRecord:
         return mean >= value_of("top_rating")
 
 
+def _same_setting(caps: GrinderCaps) -> float:
+    """Settings closer than this are one recipe: less than half a useful move."""
+    return caps.move_clicks / 2.0
+
+
 def _records(
-    bean_history: Sequence[ShotRecord], rating_sd: float, taste_sd: float
+    bean_history: Sequence[ShotRecord],
+    rating_sd: float,
+    taste_sd: float,
+    near: float,
 ) -> tuple[RecipeRecord, ...]:
     """Every judged recipe of this coffee, the most recently pulled first."""
     timed = [
@@ -97,12 +105,12 @@ def _records(
         if s.grind_clicks is not None and normalised_time(s) is not None
     ]
     out: list[RecipeRecord] = []
-    for shots in group_recipes(timed):
+    for shots in group_recipes(timed, near):
         estimate = estimate_quality(shots, rating_sd)
         if estimate is not None:
             # max() keeps the first of equals, which is the newest.
             top = max(shots, key=lambda s: (tasted_right(s), quality(s) or 0.0))
-            off = read_taste(shots[0], shots, taste_sd).verdict == "off"
+            off = read_taste(shots[0], shots, taste_sd, near).verdict == "off"
             out.append(RecipeRecord(top, shots, estimate, off))
     return tuple(out)
 
@@ -141,14 +149,17 @@ def _best(records: Sequence[RecipeRecord]) -> RecipeRecord | None:
 
 
 def best_recipe(
-    bean_history: Sequence[ShotRecord], rating_sd: float, taste_sd: float
+    bean_history: Sequence[ShotRecord],
+    rating_sd: float,
+    taste_sd: float,
+    near: float = 0.0,
 ) -> RecipeRecord | None:
     """The best recipe in one coffee's history (newest first).
 
     The most tasted one, unless another beats it by more than the tasting
     noise: a single 5/5 does not displace a recipe that was good every time.
     """
-    return _best(_records(bean_history, rating_sd, taste_sd))
+    return _best(_records(bean_history, rating_sd, taste_sd, near))
 
 
 def _used_up(record: RecipeRecord, best: RecipeRecord) -> bool:
@@ -277,7 +288,11 @@ def _next_neighbour(
         if caps.max_clicks is not None and clicks > caps.max_clicks:
             continue
         there = replace(best.shot, grind_clicks=clicks)
-        known = [r for r in records if same_recipe(r.shot, there)]
+        known = [
+            r
+            for r in records
+            if any(same_recipe(s, there, _same_setting(caps)) for s in r.shots)
+        ]
         if not known:
             return clicks
         if still_open is None and not any(_ruled_out(r, best) for r in known):
@@ -358,13 +373,14 @@ def _reason_to_return(
     records: Sequence[RecipeRecord],
     reading: TasteReading,
     target: Target,
+    near: float,
 ) -> str | None:
     """Why the recipe the last shot tried has lost to the best one, or None."""
     if reading.verdict == "off":
         return f"tasted {'sour' if reading.side < 0 else 'bitter'}"
     here = next((r for r in records if any(s is last for s in r.shots)), None)
     if here is None:
-        here = next((r for r in records if same_recipe(r.shot, last)), None)
+        here = next((r for r in records if same_recipe(r.shot, last, near)), None)
     if here is not None:
         if beats(best.estimate, here.estimate):
             return "was not as good"
@@ -399,7 +415,8 @@ def remembered_step(
     correction, or the coffee is settled and there is nothing to change.
     """
     last = bean_history[0]
-    records = _records(bean_history, rating_sd, taste_sd)
+    near = _same_setting(caps)
+    records = _records(bean_history, rating_sd, taste_sd, near)
     best = _best(records)
     if best is None or last.grind_clicks is None:
         return None
@@ -407,7 +424,7 @@ def remembered_step(
     step: Step | None = None
     reason: str | None = None
     if not any(s is last for s in best.shots):
-        reason = _reason_to_return(last, best, records, reading, target)
+        reason = _reason_to_return(last, best, records, reading, target, near)
         if reason is None:
             return None
         step = "return_to_best"
@@ -465,8 +482,9 @@ def corrected_recipe(
     shows in the repeats of any coffee. Left out, this coffee's shots stand in.
     """
     tastings = setup_history or bean_history
-    taste_sd = taste_noise(tastings)
-    reading = read_taste(bean_history[0], bean_history, taste_sd)
+    near = _same_setting(caps)
+    taste_sd = taste_noise(tastings, near)
+    reading = read_taste(bean_history[0], bean_history, taste_sd, near)
     recipe = remembered_step(
         bean_history,
         target,
@@ -474,7 +492,7 @@ def corrected_recipe(
         machine,
         calibration,
         reading,
-        rating_noise(tastings),
+        rating_noise(tastings, near),
         taste_sd,
         days_since_roast,
         roast_level_ord,

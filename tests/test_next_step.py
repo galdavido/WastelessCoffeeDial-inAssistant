@@ -318,6 +318,32 @@ class TestSequences(unittest.TestCase):
         self.assertIsNone(r.step)
 
 
+class TestASteplessDial(unittest.TestCase):
+    """The DF64 sets any position and is read to 0.1; 0.1 is one micron."""
+
+    STEPLESS = replace(DF64, step_clicks=0.1)
+
+    def _advise(self, *shots: ShotRecord, **kw: Any) -> Recipe:
+        fit = fit_setup(shots, self.STEPLESS, beta_prior(self.STEPLESS), bean_id=1)
+        return corrected_recipe(shots, TARGET, self.STEPLESS, PID, fit, **kw)
+
+    def test_cups_a_few_microns_apart_are_one_recipe(self) -> None:
+        r = self._advise(good(27, 5), good(26.6, 5))
+        self.assertEqual((r.step, r.grind_clicks), (None, 27))
+        r = self._advise(good(27, 4), good(26.6, 5))
+        self.assertEqual((r.step, r.grind_clicks), (None, 26.6))
+
+    def test_an_experiment_still_moves_far_enough_to_taste(self) -> None:
+        r = self._advise(good(26.6), good(26.6))
+        self.assertEqual(r.step, "experiment")
+        self.assertIn(r.grind_clicks, (25.6, 27.6))
+
+    def test_a_neighbour_already_tried_nearby_is_not_new(self) -> None:
+        tried = [shot(c, 27, "very_sour", None) for c in (25.9, 27.4)]
+        r = self._advise(good(26.6), good(26.6), *tried)
+        self.assertEqual((r.step, r.grind_clicks), (None, 26.6))
+
+
 class TestReturnNotes(unittest.TestCase):
     """The note is shown to the user and handed to the rationale as fact."""
 

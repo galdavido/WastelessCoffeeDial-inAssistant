@@ -216,6 +216,21 @@ CONSTANTS: dict[str, Constant] = {
         "what a recipe gets to beat the best, plus one while it looks better; "
         "this is what makes the search end",
     ),
+    "too_fine_step_um": Constant(
+        5.0,
+        "um",
+        "HEURISTIC",
+        "#dial-resolution",
+        "a dial step smaller than this is a reading precision, not a move worth "
+        "making: no single cup can tell it from the one before",
+    ),
+    "useful_move_um": Constant(
+        10.0,
+        "um",
+        "HEURISTIC",
+        "#dial-resolution",
+        "what counts as one step on a dial that resolves finer than that",
+    ),
     "experiment_steps": Constant(
         1.0,
         "steps",
@@ -436,6 +451,20 @@ class GrinderCaps:
     step_clicks: float = 1.0
     um_per_click: float | None = None
     finer_direction: Literal["lower_is_finer", "higher_is_finer"] = "lower_is_finer"
+
+    @property
+    def move_clicks(self) -> float:
+        """What "one step" of advice means -- docs/science.md#dial-resolution.
+
+        Usually the dial's own step. A stepless grinder read to a tenth can be
+        set far more finely than a cup can show, so there it is the distance
+        that makes a difference, while ``step_clicks`` stays what a setting is
+        rounded to.
+        """
+        um = (self.um_per_click or 0.0) * self.step_clicks
+        if um <= 0 or um >= value_of("too_fine_step_um"):
+            return self.step_clicks
+        return round(value_of("useful_move_um") / um) * self.step_clicks
 
     @property
     def has_range(self) -> bool:
@@ -775,7 +804,8 @@ def snap_to_step(clicks: float, caps: GrinderCaps) -> float:
     step = caps.step_clicks or 1.0
     if step <= 0:
         return clicks
-    return round(clicks / step) * step
+    # Rounded again, because 267 * 0.1 is 26.700000000000003.
+    return round(round(clicks / step) * step, 3)
 
 
 def prep_comparable(a: ShotRecord, b: ShotRecord) -> bool:
@@ -831,8 +861,8 @@ def is_finer(a: float, b: float, caps: GrinderCaps) -> bool:
 
 
 def finer_by(clicks: float, steps: float, caps: GrinderCaps) -> float:
-    """The setting `steps` grinder steps finer than `clicks`."""
-    return clicks + steps * caps.step_clicks * caps.finer_sign
+    """The setting `steps` useful moves finer than `clicks`."""
+    return clicks + steps * caps.move_clicks * caps.finer_sign
 
 
 # --------------------------------------------------------------------------

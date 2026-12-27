@@ -94,8 +94,20 @@ class TestGrindLaw(unittest.TestCase):
         predicted = 18.0 * math.exp(beta * (c_star - 33.0))
         self.assertAlmostEqual(predicted, 14.0, places=6)
 
+    def test_a_useful_move_is_not_the_smallest_the_dial_allows(self) -> None:
+        cases = (
+            (GrinderCaps(step_clicks=1.0, um_per_click=16.0), 1.0),
+            (GrinderCaps(step_clicks=1.0, um_per_click=8.8), 1.0),
+            (GrinderCaps(step_clicks=0.1, um_per_click=10.0), 1.0),
+            (GrinderCaps(step_clicks=0.1), 0.1),  # microns unknown: no better guess
+        )
+        for caps, move in cases:
+            self.assertAlmostEqual(caps.move_clicks, move)
+
     def test_snap_to_step(self) -> None:
         self.assertEqual(snap_to_step(33.4, K6), 33.0)
+        tenth = GrinderCaps(step_clicks=0.1)
+        self.assertEqual(snap_to_step(26.68, tenth), 26.7)
         half = GrinderCaps(step_clicks=0.5)
         self.assertEqual(snap_to_step(33.4, half), 33.5)
 

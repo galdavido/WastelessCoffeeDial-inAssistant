@@ -833,6 +833,20 @@ So it holds on to a good recipe far better, finds one about half a shot later, a
 the cups are on average only slightly better. The taster is simulated: this shows
 the rules do what they are meant to, not that the constants fit a real palate.
 
+### 5.14 What the dial can show and what a cup can tell {#dial-resolution}
+
+A stepless grinder can be set anywhere and read to a tenth of a unit. On the
+DF64 that is about 1 µm, which moves the shot time by under one percent,
+against 12% of scatter between equal shots ([#deadband](#deadband)). So two
+things are kept apart:
+
+- **The step** (`step_clicks`, e.g. 0.1) is what a recommended setting is rounded
+  to, so a solved 26.6 is not turned into 27.
+- **The useful move** is what "one step coarser", an experiment and the limits
+  count in. It is the dial's step, unless that is under
+  `too_fine_step_um = 5`; then it is `useful_move_um = 10`. Settings closer than
+  half a useful move count as one recipe.
+
 ---
 
 ## 6. The simulator {#simulator}
