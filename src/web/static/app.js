@@ -120,6 +120,30 @@ function resetViewportAfterKeyboard() {
 document.addEventListener('focusout', () => setTimeout(resetViewportAfterKeyboard, 60));
 window.visualViewport?.addEventListener('resize', resetViewportAfterKeyboard);
 
+/* ── Double-tap zoom (iOS) ─────────────────────────────────────────────── */
+/* Safari zooms on two quick taps even where the stylesheet asks it not to, so
+   the second tap is taken over: its default is cancelled, which also cancels
+   its click, and the click is then sent by hand so no press is lost. Swipes,
+   pinches and text fields are left alone. */
+const DOUBLE_TAP_MS = 500;
+let lastTapAt = -Infinity;
+let tapStart = null;
+document.addEventListener('touchstart', (e) => {
+  const [t] = e.touches;
+  tapStart = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  const [t] = e.changedTouches;
+  const start = tapStart;
+  tapStart = null;
+  if (!start || Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) return;
+  const quick = e.timeStamp - lastTapAt < DOUBLE_TAP_MS;
+  lastTapAt = e.timeStamp;
+  if (!quick || !e.cancelable || e.target.closest('input, textarea, select')) return;
+  e.preventDefault();
+  e.target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+}, { passive: false });
+
 /* ── Dialogs ────────────────────────────────────────────────────────────── */
 function syncModalScrollLock() {
   const anyOpen = document.querySelector('.dialog-overlay:not(.hidden)') !== null;
@@ -1592,36 +1616,118 @@ function liveElapsed() {
   return 0;
 }
 
+/* What a phase aims for, straight from the recipe: `lo`-`hi` seconds, or null
+   when the engine has nothing to say. `usual` marks the user's own habit. */
+function timerTarget(phase) {
+  const r = currentRecipe;
+  if (!r) return null;
+  if (phase === 'shot') {
+    const hi = r.target_time_s ?? null;
+    return hi === null ? null : { lo: r.target_time_lo_s ?? hi, hi, usual: false };
+  }
+  const s = (phase === 'pre' ? r.preinfusion_s : r.pause_s) ?? null;
+  return s === null ? null : { lo: s, hi: s, usual: Boolean(r.prep_is_usual) };
+}
+
+function secondsLabel(target) {
+  const n = (v) => String(Math.round(v * 10) / 10);
+  return target.lo === target.hi ? `${n(target.hi)} s` : `${n(target.lo)}–${n(target.hi)} s`;
+}
+
+/* Where the running shot is against its window. A single-number target counts
+   as met while the clock rounds to it. */
+function shotBand(elapsed, target) {
+  if (!target) return 'none';
+  const pad = target.lo === target.hi ? 0.5 : 0;
+  if (elapsed < target.lo - pad) return 'before';
+  return elapsed <= target.hi + pad ? 'in' : 'past';
+}
+
+function renderTimerTarget(target) {
+  const arc = $('timer-ring-target');
+  arc.classList.toggle('hidden', !target);
+  // One full turn is 60 s, and the arc's pathLength is 60, so a second is a unit.
+  const point = target && target.lo === target.hi;
+  if (target) {
+    const from = point ? Math.max(0, target.lo - 0.4) : target.lo;
+    const length = point ? 0.8 : target.hi - target.lo;
+    arc.style.strokeDasharray = `${length} ${60 - length}`;
+    arc.style.strokeDashoffset = String(-from);
+  }
+  [['timer-label-lo', target?.lo], ['timer-label-hi', point ? null : target?.hi]]
+    .forEach(([id, at]) => {
+      const label = $(id);
+      const angle = ((at ?? 0) / 60) * 2 * Math.PI;
+      label.setAttribute('x', String(120 + 130 * Math.sin(angle)));
+      label.setAttribute('y', String(124 - 130 * Math.cos(angle)));
+      label.textContent = at == null ? '' : String(Math.round(at * 10) / 10);
+    });
+}
+
 function renderTimer() {
   const stage = wizTimerStage();
   const spec = TIMER_STAGES[stage];
-  const phase = $('timer-phase');
-  const prompt = $('timer-prompt');
-  const clock = $('timer-clock');
-  if (phase) phase.textContent = spec.phase;
-  if (prompt) prompt.textContent = spec.prompt;
   const elapsed = liveElapsed() ?? 0;
-  if (clock) clock.textContent = elapsed.toFixed(1);
+  $('timer-phase').textContent = spec.phase;
+  $('timer-prompt').textContent = spec.prompt;
+  $('timer-clock').textContent = elapsed.toFixed(1);
 
   // One full turn per minute, like a stopwatch face. 2 * PI * r, r = 108.
-  const arc = $('timer-ring-arc');
-  if (arc) {
-    const CIRCUMFERENCE = 678.58;
-    arc.style.strokeDashoffset =
-      String(CIRCUMFERENCE * (1 - ((elapsed % 60) / 60)));
-  }
+  const CIRCUMFERENCE = 678.58;
+  $('timer-ring-arc').style.strokeDashoffset =
+    String(CIRCUMFERENCE * (1 - ((elapsed % 60) / 60)));
 
-  const marks = $('timer-marks');
-  if (marks) {
-    const pi = secs(wizMarks.start, wizMarks.pressure);
-    const pause = secs(wizMarks.pressure, wizMarks.pull);
-    const shot = secs(wizMarks.pull, wizMarks.stop);
-    marks.innerHTML = [
-      pi !== null ? `<span class="chip">Pre-infusion ${pi}s</span>` : '',
-      pause !== null ? `<span class="chip">Rest ${pause}s</span>` : '',
-      shot !== null ? `<span class="chip chip-band">Shot ${shot}s</span>` : '',
-    ].join('');
-  }
+  const inShot = stage === 'pulling' || stage === 'done';
+  const current = inShot ? 'shot' : stage === 'resting' ? 'rest' : 'pre';
+  const target = timerTarget(current);
+  const band = inShot ? shotBand(elapsed, target) : 'none';
+  $('timer-surface').dataset.band = band;
+  renderTimerTarget(target);
+  $('timer-aim').textContent = !target ? ''
+    : target.usual ? `Your usual: ${secondsLabel(target)}`
+      : band === 'in' ? `On target: ${secondsLabel(target)}`
+        : band === 'past' ? `Past ${secondsLabel(target)}`
+          : `Aim for ${secondsLabel(target)}`;
+
+  // The scale ends a shot, not the clock: the engine aims at taste, and times
+  // that were steered to a window would teach it nothing.
+  const stop = $('timer-stop');
+  const yieldG = currentRecipe?.yield_g ?? null;
+  stop.hidden = !inShot || yieldG === null;
+  stop.textContent = yieldG === null ? '' : `Stop at ${yieldG} g`;
+
+  const now = performance.now();
+  const timed = {
+    pre: secs(wizMarks.start, wizMarks.pressure ?? now),
+    rest: secs(wizMarks.pressure, wizMarks.pull ?? now),
+    shot: secs(wizMarks.pull, wizMarks.stop ?? now),
+  };
+  $('timer-marks').innerHTML = [['pre', 'Pre-infusion'], ['rest', 'Rest'], ['shot', 'Shot']]
+    .map(([phase, label]) => {
+      const goal = timerTarget(phase);
+      return `<div class="timer-cell${phase === current ? ' is-current' : ''}">
+        <span class="timer-cell-label">${label}</span>
+        <span class="timer-cell-value">${timed[phase] === null ? '–' : timed[phase].toFixed(1)}</span>
+        <span class="timer-cell-goal">${goal ? `${goal.usual ? 'usual ' : ''}${secondsLabel(goal)}` : ''}</span>
+      </div>`;
+    }).join('');
+}
+
+/* What is in the machine for this shot, as set in step 1. */
+function renderTimerPlan() {
+  const parts = [
+    ['Grind', $('wiz-grind').value.trim(), ''],
+    ['In', $('wiz-dose').value.trim(), ' g'],
+    ['Temp', $('wiz-temp').value.trim(), ' °C'],
+  ].filter(([, value]) => value);
+  const plan = $('timer-plan');
+  plan.replaceChildren(...parts.map(([label, value, unit]) => {
+    const item = document.createElement('span');
+    const strong = document.createElement('b');
+    strong.textContent = value + unit;
+    item.append(`${label} `, strong);
+    return item;
+  }));
 }
 
 function startTicker() {
@@ -1707,6 +1813,8 @@ function showWizStep(step) {
         : 'Not timed. Type the shot time if you know it, or leave it blank.';
     }
   }
+  if (step === 1) Object.keys(dials).forEach(syncDial);
+  if (step === 2) renderTimerPlan();
   updateWizardChrome();
 }
 
@@ -1725,6 +1833,199 @@ function updateWizardChrome() {
   next.textContent = 'Next';
 }
 
+/* ── The step 1 rulers ──────────────────────────────────────────────────── */
+/* The number field stays the one source of truth: dragging writes into it, and
+   typing or a nudge moves the tape. `mark` is the engine's number, or null. */
+const DIAL_PX = 22;          // width of one ruler step
+const DIAL_STEP = 0.5;
+const dials = {};
+
+const roundDial = (v) => Math.round(v * 1000) / 1000;
+
+function dialSpecs() {
+  const setup = cachedSetups.find((s) => Number(s.id) === activeSetupId);
+  const { grinder, machine } = setup || {};
+  const r = currentRecipe;
+  const step = grinder?.grind_step_clicks || 1;
+  const higherIsFiner = grinder?.finer_direction === 'higher_is_finer';
+  const mark = r?.grind_clicks ?? null;
+  return {
+    grind: {
+      mark, nudge: step,
+      // A dial that clicks in whole numbers has no half to stop on.
+      grid: Math.max(DIAL_STEP, step),
+      min: grinder?.grind_min_clicks ?? 0,
+      max: grinder?.grind_max_clicks ?? Math.max(50, (mark ?? 0) * 2),
+      more: higherIsFiner ? 'finer' : 'coarser',
+      less: higherIsFiner ? 'coarser' : 'finer',
+    },
+    dose: {
+      mark: r?.dose_g ?? null, nudge: 0.1, grid: DIAL_STEP, min: 5, max: 30,
+      more: 'g more', less: 'g less',
+    },
+    temp: {
+      mark: r?.brew_temp_c ?? null, nudge: DIAL_STEP, grid: DIAL_STEP,
+      min: machine?.temp_min_c ?? 80, max: machine?.temp_max_c ?? 100,
+      more: '°C hotter', less: '°C cooler',
+    },
+  };
+}
+
+function drawDial(name, spec) {
+  const values = [];
+  const count = Math.floor((spec.max - spec.min) / spec.grid + 1e-6);
+  for (let i = 0; i <= count; i += 1) values.push(roundDial(spec.min + i * spec.grid));
+  const marked = spec.mark !== null && spec.mark >= spec.min && spec.mark <= spec.max;
+  const x = (v) => ((v - spec.min) / spec.grid) * DIAL_PX;
+  const ticks = values.map((v) => {
+    const major = Math.abs(v / (spec.grid * 2) - Math.round(v / (spec.grid * 2))) < 1e-6;
+    // The recommendation prints its own label, so a neighbour's would collide.
+    const label = major && !(marked && Math.abs(x(v) - x(spec.mark)) < DIAL_PX);
+    return `<line class="${major ? 'is-major' : ''}" x1="${x(v)}" x2="${x(v)}" y1="4" y2="${major ? 28 : 18}"/>`
+      + (label ? `<text x="${x(v)}" y="45" text-anchor="middle">${v}</text>` : '');
+  });
+  if (marked) {
+    ticks.push(`<line class="is-mark" x1="${x(spec.mark)}" x2="${x(spec.mark)}" y1="4" y2="46"/>`
+      + `<text class="is-mark" x="${x(spec.mark)}" y="62" text-anchor="middle">${spec.mark}</text>`);
+  }
+  const tape = $(`dial-${name}-tape`);
+  tape.innerHTML = `<svg width="${Math.max(1, x(spec.max))}" height="66" aria-hidden="true">${ticks.join('')}</svg>`;
+  tape.setAttribute('aria-valuemin', String(spec.min));
+  tape.setAttribute('aria-valuemax', String(spec.max));
+  if (marked && !values.includes(spec.mark)) values.push(spec.mark);
+  const reset = $(`dial-${name}-reset`);
+  reset.textContent = spec.mark === null ? '' : `Back to ${spec.mark}`;
+  dials[name] = { ...spec, values, dragging: false, held: false, settle: null };
+}
+
+/* The difference from the recommendation, in words. */
+function renderDialNote(name) {
+  const dial = dials[name];
+  const value = parseDecimal($(`wiz-${name}`).value);
+  const note = $(`dial-${name}-note`);
+  const known = Number.isFinite(value);
+  const diff = known && dial.mark !== null ? Math.round((value - dial.mark) * 10) / 10 : null;
+  note.classList.toggle('is-off', Boolean(diff));
+  note.classList.toggle('is-none', dial.mark === null);
+  note.textContent = dial.mark === null ? 'No recommendation'
+    : diff === null ? `Recommended ${dial.mark}`
+      : diff === 0 ? '✓ As recommended'
+        : `${Math.abs(diff)} ${diff > 0 ? dial.more : dial.less}`;
+  $(`dial-${name}-reset`).hidden = !diff;
+  const tape = $(`dial-${name}-tape`);
+  if (known) tape.setAttribute('aria-valuenow', String(value));
+  else tape.removeAttribute('aria-valuenow');
+}
+
+/* Move the tape to the number in the field, without that counting as a drag. */
+function syncDial(name) {
+  const dial = dials[name];
+  if (!dial) return;
+  clearTimeout(dial.settle);
+  dial.dragging = false;
+  const typed = parseDecimal($(`wiz-${name}`).value);
+  const value = Number.isFinite(typed) ? typed : dial.mark ?? (dial.min + dial.max) / 2;
+  const at = Math.min(dial.max, Math.max(dial.min, value));
+  $(`dial-${name}-tape`).scrollLeft = ((at - dial.min) / dial.grid) * DIAL_PX;
+  renderDialNote(name);
+}
+
+function setDial(name, value) {
+  const dial = dials[name];
+  if (!dial) return;
+  $(`wiz-${name}`).value =
+    String(roundDial(Math.min(dial.max, Math.max(dial.min, value))));
+  syncDial(name);
+}
+
+/* One step from the current number; the first press on an empty field lands on
+   the recommendation, or the middle of the range. */
+function stepDial(name, by) {
+  const dial = dials[name];
+  if (!dial) return;
+  const value = parseDecimal($(`wiz-${name}`).value);
+  setDial(name, Number.isFinite(value) ? value + by
+    : dial.mark ?? Math.round((dial.min + dial.max) / 2));
+}
+
+/* Snapping is done here rather than with scroll-snap: that would also pull a
+   typed or nudged tenth onto the nearest half as soon as it was shown. */
+function settleDial(name) {
+  const dial = dials[name];
+  clearTimeout(dial.settle);
+  dial.settle = setTimeout(() => {
+    if (dial.dragging && !dial.held) syncDial(name);
+  }, 140);
+}
+
+function dialScrolled(name) {
+  const dial = dials[name];
+  if (!dial?.dragging) return;
+  const at = dial.min + ($(`dial-${name}-tape`).scrollLeft / DIAL_PX) * dial.grid;
+  const value = dial.values.reduce((best, v) =>
+    (Math.abs(v - at) < Math.abs(best - at) ? v : best));
+  const field = $(`wiz-${name}`);
+  if (field.value !== String(value)) {
+    field.value = String(value);
+    // A tick per step, a firmer one on the recommendation. Android only:
+    // Safari has no vibration API, and iOS 26.5 closed the ways around that.
+    navigator.vibrate?.(value === dial.mark ? 25 : 8);
+  }
+  renderDialNote(name);
+  settleDial(name);
+}
+
+['grind', 'dose', 'temp'].forEach((name) => {
+  const tape = $(`dial-${name}-tape`);
+  if (!tape) return;
+  let mouseX = null;
+  const grab = () => { if (dials[name]) { dials[name].dragging = true; dials[name].held = true; } };
+  const release = () => {
+    if (!dials[name]?.held) return;
+    dials[name].held = false;
+    settleDial(name);
+  };
+  tape.addEventListener('scroll', () => dialScrolled(name), { passive: true });
+  tape.addEventListener('touchstart', grab, { passive: true });
+  tape.addEventListener('touchend', release);
+  tape.addEventListener('touchcancel', release);
+  tape.addEventListener('wheel', (e) => {
+    if (dials[name] && Math.abs(e.deltaX) > Math.abs(e.deltaY)) dials[name].dragging = true;
+  }, { passive: true });
+  // A mouse cannot drag a scroller by itself.
+  tape.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    grab();
+    mouseX = e.clientX;
+    tape.setPointerCapture(e.pointerId);
+  });
+  tape.addEventListener('pointermove', (e) => {
+    if (mouseX === null) return;
+    tape.scrollLeft -= e.clientX - mouseX;
+    mouseX = e.clientX;
+  });
+  ['pointerup', 'pointercancel'].forEach((type) => tape.addEventListener(type, () => {
+    if (mouseX === null) return;
+    mouseX = null;
+    release();
+  }));
+  tape.addEventListener('keydown', (e) => {
+    const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    if (!by || !dials[name]) return;
+    e.preventDefault();
+    stepDial(name, by * dials[name].grid);
+  });
+  on(`wiz-${name}`, 'input', () => syncDial(name));
+});
+document.querySelectorAll('.dial-nudge').forEach((btn) => btn.addEventListener('click', () => {
+  const name = btn.dataset.dial;
+  if (dials[name]) stepDial(name, Number(btn.dataset.nudge) * dials[name].nudge);
+}));
+document.querySelectorAll('.dial-reset').forEach((btn) => btn.addEventListener('click', () => {
+  const dial = dials[btn.dataset.dialReset];
+  if (dial && dial.mark !== null) setDial(btn.dataset.dialReset, dial.mark);
+}));
+
 function openShotWizard() {
   if (!currentCoffeeData && !currentBeanId) {
     showToast('Nothing to log — pick a coffee first');
@@ -1742,7 +2043,7 @@ function openShotWizard() {
   const tempHint = $('wiz-temp-hint');
   if (tempHint) {
     tempHint.textContent = plan?.brew_temp_c != null
-      ? 'From the recipe.'
+      ? ''
       : 'Recorded either way — shots at different temperatures are not '
         + 'compared as evidence about the grind.';
   }
@@ -1768,8 +2069,10 @@ function openShotWizard() {
 
   resetTimer();
 
-  showWizStep(1);
+  Object.entries(dialSpecs()).forEach(([name, spec]) => drawDial(name, spec));
+  // Shown first: a tape inside a hidden overlay cannot be scrolled into place.
   $('shot-wizard').classList.remove('hidden');
+  showWizStep(1);
   document.body.classList.add('modal-open');
   acquireWakeLock();
 }
