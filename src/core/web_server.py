@@ -97,8 +97,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 app = FastAPI(
     title="Wasteless Coffee Dial-in Assistant", lifespan=lifespan, openapi_url=None
 )
-app.add_middleware(SecurityHeadersMiddleware)
+# First, so innermost: from further out, its refusal would arrive wrapped in an
+# ExceptionGroup and be answered as a form that could not be read.
 app.add_middleware(BodyLimit)
+app.add_middleware(SecurityHeadersMiddleware)
 install_request_ids(app)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 register_routes(app)
