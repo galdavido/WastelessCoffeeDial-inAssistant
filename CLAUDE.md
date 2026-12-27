@@ -159,10 +159,6 @@ The commands are in README's "Tests and checks".
   `DATABASE_URL` pointing at a **disposable** database, skips when none is
   reachable, and **fails** instead when `CI` is set. New API behaviour gets a
   test there.
-- Three `tests/test_web_app.py` wiring tests also reach Postgres (they hit
-  routes that open a session before validating), so in a throwaway container
-  with no `DATABASE_URL` they fail with "connection refused" — expected, not a
-  regression.
 - **`docs/openapi.json` is the API contract, generated and committed.**
   Changing a request or response shape means updating its model
   (`web_schemas.py` / `api_schemas.py`) and running

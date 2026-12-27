@@ -15,13 +15,20 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from core.routes.common import STATIC_DIR
+from core.routes.common import STATIC_DIR, active_setup
 from core.web_server import app
+from database.models import BrewSetup
 
 client = TestClient(app)
 
 
 class TestWebAppWiring(unittest.TestCase):
+    def setUp(self) -> None:
+        # Someone who has chosen their gear: without it a recipe route answers
+        # 409 before it looks at anything else.
+        app.dependency_overrides[active_setup] = lambda: BrewSetup()
+        self.addCleanup(app.dependency_overrides.pop, active_setup)
+
     def test_healthz(self) -> None:
         response = client.get("/healthz")
         self.assertEqual(response.status_code, 200)
