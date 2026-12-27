@@ -88,7 +88,7 @@
 html, body { height: 100%; background: var(--bg); color: var(--text-1); font-family: var(--font-ui); -webkit-font-smoothing: antialiased; }
 
 /* Quick taps on a − / + must not count as iOS's double-tap zoom. Pinching
-   still works. Set on the controls too, not only the page: older Safari reads
+   still works. Not enough on its own on an iPhone: app.js does the rest. Set on the controls too, not only the page: older Safari reads
    it from the element that was touched. */
 html, button, label, a, input, select { touch-action: manipulation; }
 

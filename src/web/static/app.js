@@ -120,6 +120,30 @@ function resetViewportAfterKeyboard() {
 document.addEventListener('focusout', () => setTimeout(resetViewportAfterKeyboard, 60));
 window.visualViewport?.addEventListener('resize', resetViewportAfterKeyboard);
 
+/* ── Double-tap zoom (iOS) ─────────────────────────────────────────────── */
+/* Safari zooms on two quick taps even where the stylesheet asks it not to, so
+   the second tap is taken over: its default is cancelled, which also cancels
+   its click, and the click is then sent by hand so no press is lost. Swipes,
+   pinches and text fields are left alone. */
+const DOUBLE_TAP_MS = 500;
+let lastTapAt = -Infinity;
+let tapStart = null;
+document.addEventListener('touchstart', (e) => {
+  const [t] = e.touches;
+  tapStart = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  const [t] = e.changedTouches;
+  const start = tapStart;
+  tapStart = null;
+  if (!start || Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) return;
+  const quick = e.timeStamp - lastTapAt < DOUBLE_TAP_MS;
+  lastTapAt = e.timeStamp;
+  if (!quick || !e.cancelable || e.target.closest('input, textarea, select')) return;
+  e.preventDefault();
+  e.target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+}, { passive: false });
+
 /* ── Dialogs ────────────────────────────────────────────────────────────── */
 function syncModalScrollLock() {
   const anyOpen = document.querySelector('.dialog-overlay:not(.hidden)') !== null;
