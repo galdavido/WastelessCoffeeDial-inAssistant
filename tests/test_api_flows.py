@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 from contextlib import ExitStack
+from datetime import date, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -630,6 +631,114 @@ class TestLibrary(FlowTestCase):
         )
         self.assertEqual(stranger.delete(f"/api/logs/{bean_id}").status_code, 404)
         self.assertEqual(len(self.ok(self.api.get("/api/logs"))["entries"]), 1)
+
+
+class TestACoffeeAlreadyInTheLibrary(FlowTestCase):
+    """The same coffee again: opened rather than duplicated, and said so."""
+
+    def rescan(self, **printed: Any) -> dict[str, Any]:
+        """Scan a bag that reads like _COFFEE except for `printed`."""
+
+        def read(_path: str) -> dict[str, Any]:
+            return {**_COFFEE, **printed}
+
+        with patch("core.routes.recipe.analyze_coffee_bag", read):
+            return self.scan()
+
+    def add(self, **fields: Any) -> dict[str, Any]:
+        body = {**_COFFEE, "log": {"grind_setting": "22"}, **fields}
+        return self.ok(self.api.post("/api/logs/manual", json=body))
+
+    def test_a_first_scan_matches_nothing(self) -> None:
+        self.make_setup()
+        self.assertIsNone(self.scan()["library_match"])
+
+    def test_a_rescan_says_the_coffee_is_known(self) -> None:
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+
+        again = self.scan()
+
+        self.assertEqual(again["library_match"], {"new_roast_date": None})
+        self.assertEqual(again["coffee_data"]["bean_id"], self.only_coffee()["bean_id"])
+
+    def test_a_new_bag_offers_its_roast_date_but_does_not_apply_it(self) -> None:
+        self.make_setup()
+        old = (date.today() - timedelta(days=40)).isoformat()
+        new = date.today() - timedelta(days=5)
+        self.log_shot(self.rescan(roast_date=old)["coffee_data"])
+
+        again = self.rescan(roast_date=new.strftime("%d.%m.%Y"))
+
+        self.assertEqual(again["library_match"]["new_roast_date"], new.isoformat())
+        # The card describes the coffee the recipe was computed for.
+        self.assertEqual(again["coffee_data"]["roast_date"], old)
+        self.assertEqual(self.only_coffee()["roast_date"], old)
+
+    def test_the_same_or_an_unreadable_roast_date_offers_nothing(self) -> None:
+        self.make_setup()
+        stored = (date.today() - timedelta(days=5)).isoformat()
+        self.log_shot(self.rescan(roast_date=stored)["coffee_data"])
+        for printed in (stored, None, "2019-01-01"):
+            with self.subTest(printed=printed):
+                match = self.rescan(roast_date=printed)["library_match"]
+                self.assertIsNone(match["new_roast_date"])
+
+    def test_a_rescan_keeps_the_new_photo(self) -> None:
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        self.assertTrue(self.scan()["coffee_data"]["image_name"])
+
+    def test_the_roast_date_can_be_set_alone(self) -> None:
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        before = self.only_coffee()
+        fresh = (date.today() - timedelta(days=5)).isoformat()
+        url = f"/api/beans/{before['bean_id']}/roast-date"
+
+        self.ok(self.api.put(url, json={"roast_date": fresh}))
+
+        self.assertEqual(self.only_coffee(), {**before, "roast_date": fresh})
+        future = self.api.put(url, json={"roast_date": "2999-01-01"})
+        self.assertEqual(future.status_code, 422)
+        stranger = self.another_user().put(url, json={"roast_date": fresh})
+        self.assertEqual(stranger.status_code, 404)
+
+    def test_adding_a_known_coffee_by_hand_asks_first(self) -> None:
+        self.make_setup()
+        first = self.add()
+        self.assertIsNone(first["existing"])
+
+        # Spelled a little differently, as a second typing would be.
+        second = self.add(name="kochere ", if_exists="ask")
+
+        self.assertEqual(second["status"], "exists")
+        self.assertEqual(second["bean_id"], first["bean_id"])
+        self.assertEqual(
+            second["existing"],
+            {"name": "Kochere", "roaster": "Test Roasters", "shots_count": 1},
+        )
+        self.assertEqual(self.only_coffee()["logs_count"], 1)
+
+    def test_a_known_coffee_can_still_be_added_separately(self) -> None:
+        self.make_setup()
+        first = self.add(if_exists="ask")
+        self.assertEqual(first["status"], "created")
+        # What "Add as a separate coffee" sends, and what an older client does.
+        for extra in ({"if_exists": "add"}, {}):
+            with self.subTest(extra=extra):
+                other = self.add(**extra)
+                self.assertEqual(other["status"], "created")
+                self.assertNotEqual(other["bean_id"], first["bean_id"])
+
+    def test_another_users_coffee_is_not_a_match(self) -> None:
+        self.make_setup()
+        self.add()
+        stranger = self.another_user()
+        self.make_setup(stranger)
+        body = {**_COFFEE, "if_exists": "ask"}
+        created = self.ok(stranger.post("/api/logs/manual", json=body))
+        self.assertEqual(created["status"], "created")
 
 
 class TestSetupsAndSettings(FlowTestCase):

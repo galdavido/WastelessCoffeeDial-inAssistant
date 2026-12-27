@@ -25,6 +25,7 @@ from database.models import (
 )
 
 from .engine import ENGINE_VERSION, grinder_caps, machine_caps
+from .retrieval import days_off_roast
 
 logger = logging.getLogger("wcda.ai")
 
@@ -80,9 +81,7 @@ def _shot(log: DialInLog, bean: Bean) -> dict[str, Any]:
     pulled = log.created_at.date()
     return {
         "date": pulled.isoformat(),
-        "days_since_roast": (pulled - bean.roast_date).days
-        if bean.roast_date
-        else None,
+        "days_since_roast": days_off_roast(bean.roast_date, pulled),
         "grind": as_float(log.grind_clicks),
         "dose_g": log.dose_g,
         "yield_g": log.yield_g,

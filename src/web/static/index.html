@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=60" />
+  <link rel="stylesheet" href="/static/style.css?v=63" />
 </head>
 <body>
   <div id="app">
@@ -137,6 +137,11 @@
             </div>
             <div class="coffee-chips" id="coffee-chips"></div>
             <p class="recipe-for" id="recipe-setup-line"></p>
+            <!-- Shown when a scan or the add form led to a coffee already stored. -->
+            <div class="known-coffee" id="known-coffee" role="status" hidden>
+              <p id="known-coffee-text"></p>
+              <button class="btn btn-sm btn-ghost" id="btn-use-roast-date" type="button" hidden>Use the new date</button>
+            </div>
           </div>
 
           <!-- Arriving here to fine-tune means you have not brewed yet, so the
@@ -641,6 +646,13 @@
           </div>
         </div>
       </div>
+      <div class="known-coffee known-coffee-form" id="form-existing" role="alert" hidden>
+        <p id="form-existing-text"></p>
+        <div class="known-coffee-actions">
+          <button class="btn btn-sm btn-primary" id="btn-open-existing" type="button">Open it</button>
+          <button class="btn btn-sm btn-ghost" id="btn-add-separately" type="button">Add as a separate coffee</button>
+        </div>
+      </div>
       <div class="dialog-actions">
         <button class="btn btn-primary" id="btn-save-record">Save</button>
         <button class="btn btn-ghost" id="btn-cancel-record">Cancel</button>
@@ -751,6 +763,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=60"></script>
+  <script src="/static/app.js?v=63"></script>
 </body>
 </html>
