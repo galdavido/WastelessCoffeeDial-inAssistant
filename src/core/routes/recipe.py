@@ -39,6 +39,7 @@ from ..engine import (
 )
 from ..setups import get_default_dose_g
 from ..shots import known_bean, save_shot
+from ..uploads import owns_upload, record_upload
 from ..web_schemas import AiSuggestionRequest, FeedbackRequest, RecommendationRequest
 from .common import active_setup, server_error, uploads_dir
 
@@ -157,11 +158,17 @@ def analyze_image(
     folder = uploads_dir()
     if folder is not None:
         image_name = f"{uuid.uuid4().hex}{suffix}"
+        path = folder / image_name
         try:
-            (folder / image_name).write_bytes(content)
+            path.write_bytes(content)
+            record_upload(db, owner, image_name)
             coffee_data["image_name"] = image_name
-        except OSError:
-            logger.warning("Could not persist uploaded image to %s", folder)
+        except Exception:
+            # The recipe matters more than the photo. A file nobody is recorded
+            # as owning could never be found again to delete, so it goes too.
+            db.rollback()
+            path.unlink(missing_ok=True)
+            logger.warning("Could not keep the photo in %s", folder, exc_info=True)
 
     return _recommend(db, owner, setup, coffee_data)
 
@@ -345,13 +352,18 @@ def save_feedback(
 
 
 @router.get("/api/log-images/{image_name}")
-def get_log_image(image_name: str) -> FileResponse:
+def get_log_image(
+    image_name: str,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> FileResponse:
     folder = uploads_dir()
     if folder is None:
         raise HTTPException(status_code=404, detail="Image storage is unavailable")
     if not image_name or os.path.basename(image_name) != image_name:
         raise HTTPException(status_code=400, detail="Invalid image name")
     path = folder / image_name
-    if not path.is_file():
+    # Someone else's photo answers exactly like one that does not exist.
+    if not owns_upload(db, owner, image_name) or not path.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
     return FileResponse(path)

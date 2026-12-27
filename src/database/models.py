@@ -204,6 +204,20 @@ class DialInLog(Base):
     setup: Mapped[BrewSetup | None] = relationship(foreign_keys=[setup_id])
 
 
+# 3b. Whose each bag photo is (0015). The file itself is on disk.
+class Upload(Base):
+    __tablename__ = "uploads"
+
+    image_name: Mapped[str] = mapped_column(String, primary_key=True)
+    # NULL: released by its owner, waiting for the file to be removed.
+    owner: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+
+
 # 4. Simple key-value settings table for app preferences.
 # Settings are per-owner: active_setup_id and default_dose_g were global
 # singletons before multi-user, so the unique key is (owner, key), not key

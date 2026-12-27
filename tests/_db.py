@@ -17,6 +17,7 @@ import uuid
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 _ready: bool | None = None
@@ -197,3 +198,48 @@ class Seeded:
             db.add(row)
             db.commit()
             return int(row.id)
+
+
+@unittest.skipUnless(os.getenv("DATABASE_URL"), "needs DATABASE_URL")
+class MigrationTestCase(unittest.TestCase):
+    """Migrates a database of its own, created and dropped around each test,
+    so the shared test database stays at head."""
+
+    def setUp(self) -> None:
+        self.original = os.environ["DATABASE_URL"]
+        refuse_live_database(self.original)
+        self.name = f"wcda_mig_{uuid.uuid4().hex[:8]}"
+        server = make_url(self.original)
+        self.admin = create_engine(server, isolation_level="AUTOCOMMIT")
+        with self.admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{self.name}"'))
+        self.url = server.set(database=self.name)
+        os.environ["DATABASE_URL"] = self.url.render_as_string(hide_password=False)
+        self.engine = create_engine(self.url)
+
+    def tearDown(self) -> None:
+        os.environ["DATABASE_URL"] = self.original
+        self.engine.dispose()
+        with self.admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{self.name}"'))
+        self.admin.dispose()
+
+    def migrate(self, direction: str, revision: str) -> None:
+        from alembic import command
+
+        from core.db_bootstrap import (
+            _alembic_config,  # pyright: ignore[reportPrivateUsage]
+        )
+
+        getattr(command, direction)(_alembic_config(), revision)
+
+    def columns(self, table: str) -> dict[str, bool]:
+        return {
+            c["name"]: c["nullable"] for c in inspect(self.engine).get_columns(table)
+        }
+
+    def version(self) -> str:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
