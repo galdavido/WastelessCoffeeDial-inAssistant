@@ -11,6 +11,7 @@ import re
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -251,6 +252,80 @@ class TestRequestIdentity(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             get_owner(self._request())
         self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_an_unknown_mode_refuses_to_start(self) -> None:
+        """A typo used to mean `single`: one account shared by every visitor."""
+        from core.auth import check_auth_config
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with self.assertRaises(RuntimeError) as ctx:
+            check_auth_config()
+        for word in ("acounts", "single", "tailscale", "accounts"):
+            self.assertIn(word, str(ctx.exception))
+
+    def test_an_unknown_mode_is_nobody(self) -> None:
+        from fastapi import HTTPException
+
+        from core.auth import get_owner
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with self.assertRaises(HTTPException) as ctx:
+            get_owner(self._request())
+        self.assertEqual(ctx.exception.status_code, 500)
+
+    def test_unset_is_still_single(self) -> None:
+        from core.auth import check_auth_config, get_owner
+
+        os.environ.pop("WCDA_SINGLE_USER", None)
+        for value in (None, ""):
+            with self.subTest(value=value):
+                os.environ.pop("WCDA_AUTH_MODE", None)
+                if value is not None:
+                    os.environ["WCDA_AUTH_MODE"] = value
+                check_auth_config()
+                self.assertEqual(get_owner(self._request()), "owner")
+
+    def test_accounts_mode_needs_a_secret_and_mail(self) -> None:
+        from core.auth import check_auth_config
+
+        secret = {"WCDA_AUTH_SECRET": "s" * 32}
+        smtp = {"WCDA_SMTP_HOST": "mail.test", "WCDA_MAIL_FROM": "a@mail.test"}
+        good: tuple[dict[str, str], ...] = (
+            {**secret, "WCDA_MAIL": "log"},
+            {**secret, **smtp},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "50"},
+        )
+        bad: tuple[dict[str, str], ...] = (
+            {**smtp},
+            {"WCDA_AUTH_SECRET": "s" * 31, **smtp},
+            secret,
+            {**secret, "WCDA_SMTP_HOST": "mail.test"},
+            {**secret, "WCDA_MAIL_FROM": "a@mail.test"},
+            {**secret, **smtp, "WCDA_MAIL": "logg"},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "0"},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "many"},
+        )
+        for env in good:
+            with self.subTest(good=env), patch.dict(os.environ, env):
+                os.environ["WCDA_AUTH_MODE"] = "accounts"
+                check_auth_config()
+        for env in bad:
+            with self.subTest(bad=env), patch.dict(os.environ, env):
+                os.environ["WCDA_AUTH_MODE"] = "accounts"
+                with self.assertRaises(RuntimeError):
+                    check_auth_config()
+
+    def test_startup_checks_the_mode_before_touching_the_database(self) -> None:
+        from core.web_server import app
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with (
+            patch("core.web_server.run_migrations") as migrate,
+            self.assertRaises(RuntimeError),
+            TestClient(app),
+        ):
+            pass
+        migrate.assert_not_called()
 
     def test_user_scoped_route_is_401_without_an_identity_in_tailscale_mode(
         self,

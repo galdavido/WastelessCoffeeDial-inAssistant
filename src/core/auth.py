@@ -1,6 +1,6 @@
 """Request identity: which user a request's data is scoped to.
 
-Two modes, selected by ``WCDA_AUTH_MODE``:
+Three modes, selected by ``WCDA_AUTH_MODE``:
 
 * ``single`` -- the default, and what the personal dev instance runs. Every
   request belongs to one implicit owner, ``WCDA_SINGLE_USER`` (default
@@ -10,6 +10,12 @@ Two modes, selected by ``WCDA_AUTH_MODE``:
   sets the ``Tailscale-User-Login`` header, overriding anything the client
   sent. The owner is that header, lower-cased; a request without it did not
   come through Serve and is rejected.
+
+* ``accounts`` -- for strangers: people sign in with a code sent to their
+  e-mail address. The owner is ``acct:<account id>``.
+
+Any other value stops startup. It must never fall back to ``single``, which on
+a public server would hand every visitor the same account.
 
 The ``tailscale`` mode trusts a header, so it is only safe while the process
 is unreachable except via Serve (bind to loopback). ``warn_if_misconfigured``
@@ -27,12 +33,49 @@ logger = logging.getLogger("wcda.auth")
 
 DEFAULT_OWNER = "owner"
 
+AUTH_MODES = frozenset({"single", "tailscale", "accounts"})
+_MIN_SECRET_CHARS = 32
+DEFAULT_MAIL_DAILY_CAP = 200
+
 # Header set by `tailscale serve` from the authenticated tailnet identity.
 _IDENTITY_HEADER = "Tailscale-User-Login"
 
 
 def auth_mode() -> str:
     return os.getenv("WCDA_AUTH_MODE", "single").strip().lower() or "single"
+
+
+def mail_daily_cap() -> int:
+    """How many codes the whole server may send in a day."""
+    return int(os.getenv("WCDA_MAIL_DAILY_CAP") or DEFAULT_MAIL_DAILY_CAP)
+
+
+def check_auth_config() -> None:
+    """Stop startup on a configuration that would let the wrong person in."""
+    mode = auth_mode()
+    if mode not in AUTH_MODES:
+        raise RuntimeError(
+            f"WCDA_AUTH_MODE={mode!r} is not one of {', '.join(sorted(AUTH_MODES))}"
+        )
+    if mode != "accounts":
+        return
+    if len(os.getenv("WCDA_AUTH_SECRET", "")) < _MIN_SECRET_CHARS:
+        raise RuntimeError(
+            f"accounts mode needs WCDA_AUTH_SECRET, {_MIN_SECRET_CHARS}+ characters"
+        )
+    mail = os.getenv("WCDA_MAIL") or "smtp"
+    if mail not in {"smtp", "log"}:
+        raise RuntimeError(f"WCDA_MAIL={mail!r} is neither 'smtp' nor 'log'")
+    if mail == "smtp" and not (
+        os.getenv("WCDA_SMTP_HOST") and os.getenv("WCDA_MAIL_FROM")
+    ):
+        raise RuntimeError("accounts mode needs WCDA_SMTP_HOST and WCDA_MAIL_FROM")
+    try:
+        cap = mail_daily_cap()
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise RuntimeError("WCDA_MAIL_DAILY_CAP must be a whole number above 0")
 
 
 def single_user_owner() -> str:
@@ -42,7 +85,8 @@ def single_user_owner() -> str:
 
 def get_owner(request: Request) -> str:
     """FastAPI dependency: the owner a request's queries must be scoped to."""
-    if auth_mode() == "tailscale":
+    mode = auth_mode()
+    if mode == "tailscale":
         login = (request.headers.get(_IDENTITY_HEADER) or "").strip().lower()
         if not login:
             # Serve fills this header for tailnet users, including external users
@@ -59,6 +103,10 @@ def get_owner(request: Request) -> str:
                 ),
             )
         return login
+    if mode == "accounts":
+        raise HTTPException(status_code=401, detail="Sign in to continue.")
+    if mode != "single":
+        raise HTTPException(status_code=500, detail="Sign-in is misconfigured.")
     return single_user_owner()
 
 
