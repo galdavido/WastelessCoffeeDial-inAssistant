@@ -10,7 +10,7 @@ import io
 import json
 import logging
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +27,7 @@ from database.models import (
     AuthSession,
     Bean,
     BrewSetup,
+    BugReport,
     DialInLog,
     Equipment,
     GearLookup,
@@ -100,7 +101,9 @@ class _Outbox(io.RawIOBase):
         return out
 
 
-def stream_export(data: dict[str, Any], photos: list[Path]) -> Iterator[bytes]:
+def stream_export(
+    data: dict[str, Any], photos: list[Path], screenshots: Iterable[tuple[str, bytes]]
+) -> Iterator[bytes]:
     """The ZIP, never whole in memory or on disk: /tmp is a small memory disk."""
     outbox = _Outbox()
     with zipfile.ZipFile(outbox, "w") as archive:
@@ -121,6 +124,9 @@ def stream_export(data: dict[str, Any], photos: list[Path]) -> Iterator[bytes]:
                 while chunk := photo.read(_CHUNK):
                     entry.write(chunk)
                     yield outbox.take()
+        for name, image in screenshots:
+            archive.writestr(f"reports/{name}", image)
+            yield outbox.take()
     yield outbox.take()
 
 
@@ -134,7 +140,14 @@ def purge_owner(db: Session, owner: str) -> None:
     setups at equipment. Photos are only released here, since a file cannot
     be part of a transaction; ``remove_released_photos`` finishes the job.
     """
-    for model in (AppSetting, DialInLog, Recommendation, Bean, BrewSetup):
+    for model in (
+        AppSetting,
+        BugReport,
+        DialInLog,
+        Recommendation,
+        Bean,
+        BrewSetup,
+    ):
         db.execute(delete(model).where(model.owner == owner))
     # Their own setups and shots are gone, so any use left is someone else's.
     # In accounts mode nobody else can pick these, so there should be none.

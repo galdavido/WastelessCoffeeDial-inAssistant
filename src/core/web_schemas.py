@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
+    ConfigDict,
     Field,
     StringConstraints,
     field_validator,
@@ -19,6 +22,16 @@ ProductName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
 ]
 PositiveGrams = Annotated[float, Field(gt=0)]
+
+
+def _not_in_the_future(value: date) -> date:
+    # A day of slack: the phone may already be on tomorrow's date.
+    if value > date.today() + timedelta(days=1):
+        raise ValueError("Roast date cannot be in the future")
+    return value
+
+
+RoastDate = Annotated[date, AfterValidator(_not_in_the_future)]
 
 
 class FeedbackRequest(BaseModel):
@@ -148,16 +161,23 @@ class BeanRecordInput(BaseModel):
     roast_level: Name
     # Typed by hand, so it is how a misread from the bag scan gets corrected.
     # Left out entirely (an older cached client), the stored date is kept.
-    roast_date: date | None = None
+    roast_date: RoastDate | None = None
     log: LogDetailsInput | None = None
 
-    @field_validator("roast_date")
-    @classmethod
-    def _not_in_the_future(cls, value: date | None) -> date | None:
-        # A day of slack: the phone may already be on tomorrow's date.
-        if value is not None and value > date.today() + timedelta(days=1):
-            raise ValueError("Roast date cannot be in the future")
-        return value
+
+class NewCoffeeInput(BeanRecordInput):
+    """A coffee added by hand.
+
+    With ``ask``, a coffee already in the library is reported instead of being
+    stored twice. The default adds it, which is what a cached client that does
+    not know the question expects.
+    """
+
+    if_exists: Literal["ask", "add"] = "add"
+
+
+class RoastDateInput(BaseModel):
+    roast_date: RoastDate
 
 
 class EmailInput(BaseModel):
@@ -168,3 +188,53 @@ class CodeInput(BaseModel):
     challenge_id: Annotated[str, Field(max_length=64)]
     # Longer than the six digits, for the spaces that come with pasting.
     code: Annotated[str, Field(max_length=32)]
+
+
+# --- Bug reports -------------------------------------------------------------
+
+# Postgres cannot store a NUL character, and no phone types one.
+_NO_NUL = r"^[^\x00]*$"
+ShortText = Annotated[str, Field(max_length=100, pattern=_NO_NUL)]
+
+
+class _ReportPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReportEvent(_ReportPart):
+    """One thing that happened in the app before the report."""
+
+    at: datetime
+    kind: Literal["screen", "request", "error"]
+    text: Annotated[str, Field(max_length=300, pattern=_NO_NUL)]
+
+
+class ReportDetails(_ReportPart):
+    """What the app adds by itself. The form shows all of it before sending."""
+
+    app_version: int | None
+    server_version: int | None
+    engine_version: ShortText | None
+    user_agent: Annotated[str, Field(max_length=500, pattern=_NO_NUL)]
+    screen_size: ShortText
+    language: ShortText
+    installed: bool
+    online: bool
+    screen: ShortText
+    dialog: ShortText | None
+    bean_id: int | None
+    recommendation_id: int | None
+    events: Annotated[list[ReportEvent], Field(max_length=20)]
+
+
+class BugReportInput(_ReportPart):
+    id: UUID
+    text: Annotated[str, Field(max_length=4000, pattern=_NO_NUL)]
+    details: ReportDetails
+
+    @field_validator("text")
+    @classmethod
+    def _says_something(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("say what happened")
+        return value

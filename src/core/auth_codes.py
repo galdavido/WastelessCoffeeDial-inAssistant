@@ -10,11 +10,10 @@ import hashlib
 import hmac
 import ipaddress
 import os
-import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, delete, func, select, true, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from database.models import AuthChallenge
@@ -28,12 +27,6 @@ PER_EMAIL_MINUTE = 1
 PER_EMAIL_HOUR = 5
 PER_IP_HOUR = 20
 
-_MAX_EMAIL_CHARS = 254
-# Plain addresses only. The rarer legal forms -- comments, quotes, a name in
-# front -- would let one inbox be written as any number of different addresses,
-# each with a limit of its own.
-_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-_EMAIL_RE = re.compile(rf"[a-z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(\.{_LABEL})+")
 # Any fixed number: it makes "count, then insert" one step for the whole server.
 _ISSUE_LOCK = 1_600_016
 
@@ -42,13 +35,6 @@ class TooManyCodes(Exception):
     def __init__(self, retry_after_s: int) -> None:
         super().__init__(f"try again in {retry_after_s} s")
         self.retry_after_s = retry_after_s
-
-
-def normalise_email(raw: str) -> str:
-    email = raw.strip().lower()
-    if len(email) > _MAX_EMAIL_CHARS or not _EMAIL_RE.fullmatch(email):
-        raise ValueError("not an e-mail address")
-    return email
 
 
 def _digest(*parts: str) -> str:
@@ -71,9 +57,16 @@ def _network(ip: str | None) -> str:
 
 def _enforce_limits(db: Session, email: str, ip_hash: str, now: datetime) -> None:
     # Under its digest too, where a deleted account leaves its codes.
-    by_email = AuthChallenge.email.in_([email, _digest("email", email)])
+    forgotten = _digest("email", email)
+    by_email = AuthChallenge.email.in_([email, forgotten])
+    # A code that was used reached its owner, who may be signing in on a second
+    # device. A deleted account's codes are all marked used, so those still count.
+    waiting = or_(
+        AuthChallenge.email == forgotten,
+        and_(AuthChallenge.email == email, AuthChallenge.used_at.is_(None)),
+    )
     limits: tuple[tuple[ColumnElement[bool], timedelta, int], ...] = (
-        (by_email, timedelta(minutes=1), PER_EMAIL_MINUTE),
+        (waiting, timedelta(minutes=1), PER_EMAIL_MINUTE),
         (by_email, timedelta(hours=1), PER_EMAIL_HOUR),
         (AuthChallenge.ip_hash == ip_hash, timedelta(hours=1), PER_IP_HOUR),
         (true(), timedelta(days=1), mail_daily_cap()),

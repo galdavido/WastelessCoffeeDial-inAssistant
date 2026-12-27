@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=65" />
+  <link rel="stylesheet" href="/static/style.css?v=69" />
 </head>
 <body>
   <div id="app">
@@ -54,15 +54,27 @@
 
       <!-- ── Home: start a new bag, or pick up one you already have ─────── -->
       <section class="tab-panel active" id="tab-home">
+        <!-- Pull down to reload the list. Decoration: the list itself says
+             what changed, and opening Home reloads it too. -->
+        <div class="pull-refresh" id="pull-refresh" aria-hidden="true">
+          <svg class="pull-dial" viewBox="0 0 64 64" fill="none">
+            <circle cx="32" cy="32" r="27" stroke="var(--border-2)" stroke-width="4.5" stroke-dasharray="2.2 5.13"/>
+            <path d="M32 2.5V10.5" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>
+            <circle cx="32" cy="32" r="18.5" fill="var(--accent)"/>
+            <path d="M32 15.5C26.5 22 26.5 27 32 32c5.5 5 5.5 10 0 16.5" stroke="var(--bg)" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </div>
         <div class="home-scroll">
 
           <!-- Journey 1: a bag you have never seen -->
           <div class="hero-card">
-            <div class="scan-hero">
-              <h2 class="scan-title">New coffee?</h2>
-              <p class="scan-subtitle">Photograph the bag for a recipe</p>
-            </div>
+            <h2 class="scan-title">New coffee?</h2>
 
+            <button class="btn btn-ghost btn-add" id="btn-add-log" type="button" aria-label="Add by hand">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>
+              </svg>
+            </button>
             <label class="btn btn-primary btn-scan" id="btn-scan" for="file-input">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
@@ -72,24 +84,17 @@
             </label>
             <input type="file" id="file-input" accept="image/*" capture="environment" class="file-input-hidden" />
           </div>
+          <!-- Accounts mode only -->
+          <p class="scan-notice" id="scan-notice" hidden>Google's AI reads the photo, and writes the explanations from your coffees and shots.</p>
 
           <div class="install-hint" id="install-hint" hidden>
             <strong>iPhone install tip:</strong> in Safari, tap Share then Add to Home Screen.
           </div>
 
           <!-- Journey 2: a bag already in the system -->
-          <div class="tab-header-row home-list-head">
-            <div>
-              <h2 class="tab-title">Your coffees</h2>
-              <p class="tab-subtitle">Tap one to dial it in</p>
-            </div>
-            <div class="tab-actions">
-              <button class="btn btn-sm btn-primary" id="btn-add-log">Add</button>
-              <button class="btn btn-sm btn-ghost" id="btn-refresh-logs">Refresh</button>
-            </div>
-          </div>
+          <h2 class="tab-title home-list-head">Your coffees</h2>
 
-          <div id="recent-list" class="logs-list">
+          <div id="recent-list" class="logs-list bean-list">
             <div class="logs-empty">Loading your coffees…</div>
           </div>
         </div>
@@ -137,6 +142,11 @@
             </div>
             <div class="coffee-chips" id="coffee-chips"></div>
             <p class="recipe-for" id="recipe-gear-line"></p>
+            <!-- Shown when a scan or the add form led to a coffee already stored. -->
+            <div class="known-coffee" id="known-coffee" role="status" hidden>
+              <p id="known-coffee-text"></p>
+              <button class="btn btn-sm btn-ghost" id="btn-use-roast-date" type="button" hidden>Use the new date</button>
+            </div>
           </div>
 
           <!-- Arriving here to fine-tune means you have not brewed yet, so the
@@ -306,6 +316,15 @@
             </div>
           </div>
 
+          <!-- Shown only where the server takes reports. -->
+          <div class="settings-group" id="report-group" hidden>
+            <h2 class="settings-heading">Help</h2>
+            <div class="setting-card">
+              <p class="setting-card-note">Something wrong or confusing? Tell us.</p>
+              <button class="btn btn-sm btn-ghost btn-block" id="btn-report">Report a problem</button>
+            </div>
+          </div>
+
         </div>
       </section>
 
@@ -357,6 +376,7 @@
       <form id="signin-code-form" class="signin-form" hidden>
         <h2 class="signin-title">Check your mail</h2>
         <p class="dialog-hint">We sent a code to <strong id="signin-sent-to"></strong>. It works for 10 minutes.</p>
+        <p class="dialog-hint">Nothing came? Look in the spam folder. This app is by invitation, so if you have not been invited, ask whoever sent you the link.</p>
         <label class="field">
           <span class="field-label">Code</span>
           <input class="input input-code" id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" required />
@@ -368,6 +388,7 @@
           <button class="btn btn-sm btn-ghost" id="btn-signin-change" type="button">Change address</button>
         </div>
       </form>
+      <a class="signin-contact" id="signin-contact" hidden>Can't sign in?</a>
     </div>
   </div>
 
@@ -520,6 +541,18 @@
           <button class="btn btn-sm btn-ghost" id="btn-timer-skip" type="button">Skip to the pull</button>
           <button class="btn btn-sm btn-ghost" id="btn-timer-reset" type="button">Reset</button>
         </div>
+        <!-- Experimental: sound.js times the pump by ear, beside the taps. -->
+        <div class="sound-panel" id="sound-panel" hidden>
+          <label class="field field-inline">
+            <input type="checkbox" id="sound-on" />
+            <span class="field-label">Listen to the machine too</span>
+          </label>
+          <p class="dialog-hint" id="sound-status" role="status"></p>
+          <div class="timer-tools">
+            <button class="btn btn-sm btn-ghost" id="btn-sound-teach" type="button">Teach it the pump</button>
+            <button class="btn btn-sm btn-ghost" id="btn-sound-compare" type="button">Compare</button>
+          </div>
+        </div>
       </section>
 
       <!-- Step 3 — what came out, and how it tasted -->
@@ -635,6 +668,30 @@
     <img class="lightbox-img" id="photo-viewer-img" src="" alt="Coffee bag photo" />
   </div>
 
+  <!-- What else you can do with a coffee, from the ⋯ on its card. -->
+  <div class="dialog-overlay hidden" id="bean-menu-dialog">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="bean-menu-title">
+      <div class="dialog-head">
+        <h3 class="dialog-title" id="bean-menu-title"></h3>
+        <p class="dialog-sub" id="bean-menu-roaster"></p>
+      </div>
+      <div class="bean-menu">
+        <button class="bean-menu-item" id="btn-bean-photo" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>
+          Bag photo
+        </button>
+        <button class="bean-menu-item" id="btn-bean-edit" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+          Edit
+        </button>
+        <button class="bean-menu-item is-danger" id="btn-bean-delete" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+          Delete
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
@@ -683,6 +740,13 @@
             <label class="field"><span class="field-label">Tasting notes</span>
               <textarea class="input" id="form-notes" placeholder="Balanced, chocolatey, gentle acidity…" rows="3"></textarea></label>
           </div>
+        </div>
+      </div>
+      <div class="known-coffee known-coffee-form" id="form-existing" role="alert" hidden>
+        <p id="form-existing-text"></p>
+        <div class="known-coffee-actions">
+          <button class="btn btn-sm btn-primary" id="btn-open-existing" type="button">Open it</button>
+          <button class="btn btn-sm btn-ghost" id="btn-add-separately" type="button">Add as a separate coffee</button>
         </div>
       </div>
       <div class="dialog-actions">
@@ -764,6 +828,76 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=65"></script>
+  <!-- Teaching the sound timer what this machine's pump sounds like -->
+  <div class="dialog-overlay hidden" id="sound-teach-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Teach it the pump</h3>
+        <p class="dialog-sub">The sound is analysed on this phone and never recorded or sent.</p>
+      </div>
+      <div class="dialog-body">
+        <p id="sound-teach-text" role="status"></p>
+        <p class="sound-live" id="sound-teach-live"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-sound-record" type="button">Record the quiet</button>
+        <button class="btn btn-ghost" id="btn-sound-teach-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dialog-overlay hidden" id="sound-compare-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Taps against sound</h3>
+        <p class="dialog-sub" id="sound-summary"></p>
+      </div>
+      <div class="dialog-body">
+        <table class="sound-table" id="sound-table">
+          <thead>
+            <tr><td></td><th colspan="3" scope="colgroup">Pre-infusion (s)</th><th colspan="3" scope="colgroup">Shot (s)</th></tr>
+            <tr><td></td><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th></tr>
+          </thead>
+          <tbody id="sound-rows"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="btn-sound-copy" type="button">Copy the measurements</button>
+        <button class="btn btn-ghost" id="btn-sound-clear" type="button">Start over</button>
+        <button class="btn btn-ghost" id="btn-sound-compare-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Last, so that it opens above whatever dialog the problem is in. -->
+  <div class="dialog-overlay hidden" id="report-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Report a problem</h3>
+        <p class="dialog-sub" id="report-reply"></p>
+      </div>
+      <div class="dialog-body">
+        <label class="field">
+          <span class="field-label">What happened?</span>
+          <textarea class="input" id="report-text" rows="4" maxlength="4000" autocomplete="off" placeholder="What did you do, and what did you expect?"></textarea>
+        </label>
+        <div class="report-shots" id="report-shots"></div>
+        <button class="btn btn-sm btn-ghost btn-block" id="btn-report-add" type="button">Add screenshot</button>
+        <input type="file" id="report-files" accept="image/jpeg,image/png,image/webp" multiple hidden />
+        <details class="report-more" id="report-more">
+          <summary>What else is sent</summary>
+          <pre class="report-details" id="report-details"></pre>
+        </details>
+        <p class="form-error" id="report-error" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-report-send">Send</button>
+        <button class="btn btn-ghost" id="btn-report-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/sound.js?v=69"></script>
+  <script src="/static/app.js?v=69"></script>
 </body>
 </html>

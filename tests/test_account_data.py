@@ -22,6 +22,7 @@ from core.uploads import uploads_dir
 from database.database import SessionLocal
 from database.models import DialInLog
 from test_api_flows import FlowTestCase
+from test_bug_reports import a_report, picture
 
 
 class AccountDataTestCase(FlowTestCase, AccountsTestCase):
@@ -48,6 +49,17 @@ class AccountDataTestCase(FlowTestCase, AccountsTestCase):
                 "/api/feedback", json={"coffee_data": coffee, "actual_grind": "20"}
             )
         )
+        with (
+            patch.dict(os.environ, {"WCDA_REPORTS_TO": "inbox@example.com"}),
+            patch("core.bug_reports.send_report"),
+        ):
+            self.ok(
+                browser.post(
+                    "/api/reports",
+                    data={"report": json.dumps(a_report())},
+                    files=[("screenshots", ("s.jpg", picture(), "image/jpeg"))],
+                )
+            )
         owner = self.owner(browser)
         self.sql(
             "INSERT INTO gear_lookups "
@@ -100,11 +112,16 @@ class TestExport(AccountDataTestCase):
 
         self.assertEqual(archive.read(f"photos/{photo.name}"), photo.read_bytes())
         self.assertNotIn(f"photos/{other_photo.name}", archive.namelist())
+        screenshots = [n for n in archive.namelist() if n.startswith("reports/")]
+        self.assertEqual(screenshots, [f"reports/{data['bug_reports'][0]['id']}-1.jpg"])
+        self.assertTrue(archive.read(screenshots[0]).startswith(b"\xff\xd8"))
 
     def test_a_photo_missing_on_disk_does_not_spoil_it(self) -> None:
         browser, _, photo = self.full_account()
         photo.unlink()
-        self.assertEqual(self.download(browser).namelist(), ["data.json"])
+        names = self.download(browser).namelist()
+        self.assertEqual([n for n in names if n.startswith("photos/")], [])
+        self.assertIn("data.json", names)
 
     def test_it_needs_a_sign_in(self) -> None:
         response = self.browser().get("/api/account/export")
@@ -118,12 +135,15 @@ class TestDeletion(AccountDataTestCase):
         second_phone = self.sign_in(email)
         theirs, their_owner, their_photo = self.full_account()
         before = self.rows(their_owner)
+        pictures = "SELECT count(*) FROM bug_report_images"
+        had = self.sql(pictures)[0][0]
 
         response = self.delete(mine, self.delete_body(mine))
         self.ok(response)
         self.assertIn('__Host-wcda_session="";', response.headers["set-cookie"])
 
         self.assertEqual(set(self.rows(owner).values()), {0})
+        self.assertEqual(self.sql(pictures)[0][0], had - 1)
         self.assertFalse(photo.exists())
         for table in ("accounts", "auth_challenges"):
             left = self.sql(f"SELECT email FROM {table} WHERE email = :e", e=email)

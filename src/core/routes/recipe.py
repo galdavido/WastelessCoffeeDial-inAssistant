@@ -15,12 +15,19 @@ from ai.suggestion import SuggestionError, suggest_shot, suggestion_enabled
 from ai.vision import VisionError, analyze_coffee_bag
 from database.models import Bean, BrewSetup, as_float
 
+from ..ai_budget import allow
 from ..ai_facts import (
     persist_suggestion,
     record_unseen_suggestion,
     suggestion_facts,
 )
-from ..api_schemas import AiSuggestionOut, BeanSavedOut, FitOut, RecommendationOut
+from ..api_schemas import (
+    AiSuggestionOut,
+    BeanSavedOut,
+    FitOut,
+    RecommendationOut,
+    ScanOut,
+)
 from ..auth import get_owner
 from ..beans import (
     bean_coffee_data,
@@ -37,6 +44,7 @@ from ..engine import (
     serialize_fit,
     serialize_result,
 )
+from ..parsing import parse_roast_date
 from ..setups import get_default_dose_g
 from ..shots import known_bean, save_shot
 from ..uploads import owns_upload, record_upload, uploads_dir
@@ -94,7 +102,7 @@ def _recommend(
         bean,
         dose_g,
         default_dose_g=roast_dose or get_default_dose_g(db, owner),
-        explain=explain,
+        explain=explain and allow(owner, "explain"),
     )
     coffee_data["preferred_dose_g"] = result.recipe.dose_g
     coffee_data["dose_from_roast"] = (
@@ -120,9 +128,7 @@ def _recommend(
 # exclude_unset: coffee_data comes back with exactly the keys it had. Without it
 # CoffeeDataOut's defaults would add null bean fields to every echo; the strict
 # models are unaffected, since every one of their fields is always set.
-@router.post(
-    "/api/analyze", response_model=RecommendationOut, response_model_exclude_unset=True
-)
+@router.post("/api/analyze", response_model=ScanOut, response_model_exclude_unset=True)
 def analyze_image(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -150,6 +156,11 @@ def analyze_image(
             detail=f"Image exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.",
         )
 
+    if not allow(owner, "scan"):
+        raise HTTPException(
+            status_code=429,
+            detail="No more bag scans today. Tap the pencil to enter the coffee by hand.",
+        )
     try:
         coffee_data = analyze_coffee_bag(content)
     except VisionError as exc:
@@ -170,7 +181,21 @@ def analyze_image(
             path.unlink(missing_ok=True)
             logger.warning("Could not keep the photo in %s", folder, exc_info=True)
 
-    return _recommend(db, owner, setup, coffee_data)
+    bean = match_bean(db, owner, coffee_data)
+    library_match: dict[str, Any] | None = None
+    if bean is not None:
+        printed = parse_roast_date(coffee_data.get("roast_date"))
+        is_new = printed is not None and printed != bean.roast_date
+        library_match = {
+            "new_roast_date": printed.isoformat() if printed and is_new else None
+        }
+        # The recipe is computed from the stored coffee, so show that one.
+        coffee_data.update(bean_coffee_data(bean))
+
+    return {
+        **_recommend(db, owner, setup, coffee_data, bean=bean),
+        "library_match": library_match,
+    }
 
 
 @router.post(

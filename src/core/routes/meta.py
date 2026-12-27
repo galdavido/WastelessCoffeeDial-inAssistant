@@ -14,9 +14,10 @@ from ai.suggestion import suggestion_enabled
 
 from ..api_schemas import VersionOut, WhoamiOut
 from ..auth import auth_mode, current_account, get_owner
+from ..bug_reports import contact_email, reports_to
 from ..db_session import get_db
 from ..engine import ENGINE_VERSION
-from .common import STATIC_DIR
+from .common import STATIC_DIR, sound_timer_enabled
 
 _CACHE_VERSION_RE = re.compile(r"const CACHE\s*=\s*'wcda-v(\d+)'")
 
@@ -78,7 +79,10 @@ def get_version() -> dict[str, Any]:
         "asset_version": _ASSET_VERSION,
         "engine_version": ENGINE_VERSION,
         "ai_suggestion": suggestion_enabled(),
+        "sound_timer": sound_timer_enabled(),
         "auth_mode": auth_mode(),
+        "bug_reports": reports_to() is not None,
+        "contact_email": contact_email(),
     }
 
 

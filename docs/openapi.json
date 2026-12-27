@@ -454,6 +454,28 @@
         "title": "Body_analyze_image_api_analyze_post",
         "type": "object"
       },
+      "Body_send_bug_report_api_reports_post": {
+        "properties": {
+          "report": {
+            "title": "Report",
+            "type": "string"
+          },
+          "screenshots": {
+            "default": [],
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Screenshots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "Body_send_bug_report_api_reports_post",
+        "type": "object"
+      },
       "ClicksReasonOut": {
         "additionalProperties": false,
         "description": "The hard floor, or the softer warning line; both null when absent.",
@@ -520,6 +542,37 @@
           "challenge_id"
         ],
         "title": "CodeSentOut",
+        "type": "object"
+      },
+      "CoffeeCreatedOut": {
+        "additionalProperties": false,
+        "description": "``POST /api/logs/manual``. ``existing`` is set when nothing was stored\nbecause the coffee is already there; ``bean_id`` is then that coffee's.",
+        "properties": {
+          "bean_id": {
+            "title": "Bean Id",
+            "type": "integer"
+          },
+          "existing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingCoffeeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "bean_id",
+          "existing"
+        ],
+        "title": "CoffeeCreatedOut",
         "type": "object"
       },
       "CoffeeDataOut": {
@@ -1159,6 +1212,30 @@
           "equipment"
         ],
         "title": "EquipmentSavedOut",
+        "type": "object"
+      },
+      "ExistingCoffeeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "roaster": {
+            "title": "Roaster",
+            "type": "string"
+          },
+          "shots_count": {
+            "title": "Shots Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "roaster",
+          "shots_count"
+        ],
+        "title": "ExistingCoffeeOut",
         "type": "object"
       },
       "FeedbackRequest": {
@@ -2146,6 +2223,28 @@
         "title": "LawOut",
         "type": "object"
       },
+      "LibraryMatchOut": {
+        "additionalProperties": false,
+        "description": "The scanned bag is a coffee the user already has.\n\n``new_roast_date`` is the date printed on this bag when it differs from the\nstored one: offered to the user, never applied by the scan.",
+        "properties": {
+          "new_roast_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Roast Date"
+          }
+        },
+        "required": [
+          "new_roast_date"
+        ],
+        "title": "LibraryMatchOut",
+        "type": "object"
+      },
       "LogDetailsInput": {
         "properties": {
           "dose_g": {
@@ -2216,6 +2315,76 @@
           }
         },
         "title": "LogDetailsInput",
+        "type": "object"
+      },
+      "NewCoffeeInput": {
+        "description": "A coffee added by hand.\n\nWith ``ask``, a coffee already in the library is reported instead of being\nstored twice. The default adds it, which is what a cached client that does\nnot know the question expects.",
+        "properties": {
+          "if_exists": {
+            "default": "add",
+            "enum": [
+              "ask",
+              "add"
+            ],
+            "title": "If Exists",
+            "type": "string"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LogDetailsInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "maxLength": 200,
+            "title": "Origin",
+            "type": "string"
+          },
+          "process": {
+            "maxLength": 200,
+            "title": "Process",
+            "type": "string"
+          },
+          "roast_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roast Date"
+          },
+          "roast_level": {
+            "maxLength": 200,
+            "title": "Roast Level",
+            "type": "string"
+          },
+          "roaster": {
+            "maxLength": 200,
+            "title": "Roaster",
+            "type": "string"
+          }
+        },
+        "required": [
+          "roaster",
+          "name",
+          "origin",
+          "process",
+          "roast_level"
+        ],
+        "title": "NewCoffeeInput",
         "type": "object"
       },
       "PairOut": {
@@ -2431,7 +2600,7 @@
       },
       "RecommendationOut": {
         "additionalProperties": false,
-        "description": "``POST /api/analyze`` and ``POST /api/recommendation``.",
+        "description": "``POST /api/recommendation``, and the base of a scan's answer.",
         "properties": {
           "coffee_data": {
             "$ref": "#/components/schemas/CoffeeDataOut"
@@ -2589,6 +2758,98 @@
           "reason"
         ],
         "title": "RejectedPairOut",
+        "type": "object"
+      },
+      "RoastDateInput": {
+        "properties": {
+          "roast_date": {
+            "format": "date",
+            "title": "Roast Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "roast_date"
+        ],
+        "title": "RoastDateInput",
+        "type": "object"
+      },
+      "ScanOut": {
+        "additionalProperties": false,
+        "description": "``POST /api/analyze``.",
+        "properties": {
+          "coffee_data": {
+            "$ref": "#/components/schemas/CoffeeDataOut"
+          },
+          "confidence_label": {
+            "title": "Confidence Label",
+            "type": "string"
+          },
+          "library_match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryMatchOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol"
+          },
+          "rationale": {
+            "$ref": "#/components/schemas/RationaleOut"
+          },
+          "recipe": {
+            "$ref": "#/components/schemas/RecipeOut"
+          },
+          "recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendation Id"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coffee_data",
+          "recommendation_id",
+          "recipe",
+          "rationale",
+          "confidence_label",
+          "tier",
+          "protocol",
+          "suggestion",
+          "library_match"
+        ],
+        "title": "ScanOut",
         "type": "object"
       },
       "StatusOut": {
@@ -2757,16 +3018,38 @@
             "title": "Auth Mode",
             "type": "string"
           },
+          "bug_reports": {
+            "title": "Bug Reports",
+            "type": "boolean"
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
           "engine_version": {
             "title": "Engine Version",
             "type": "string"
+          },
+          "sound_timer": {
+            "title": "Sound Timer",
+            "type": "boolean"
           }
         },
         "required": [
           "asset_version",
           "engine_version",
           "ai_suggestion",
-          "auth_mode"
+          "sound_timer",
+          "auth_mode",
+          "bug_reports",
+          "contact_email"
         ],
         "title": "VersionOut",
         "type": "object"
@@ -2870,7 +3153,7 @@
     },
     "/api/account/export": {
       "get": {
-        "description": "Everything the account has, as a ZIP: data.json and the bag photos.",
+        "description": "Everything the account has, as a ZIP: data.json and every picture.",
         "operationId": "export_account_api_account_export_get",
         "responses": {
           "200": {
@@ -2937,7 +3220,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecommendationOut"
+                  "$ref": "#/components/schemas/ScanOut"
                 }
               }
             },
@@ -2959,7 +3242,7 @@
     },
     "/api/auth/code": {
       "post": {
-        "description": "Says the same whether or not the address has an account.",
+        "description": "Says the same whether or not the address is invited or has an account.",
         "operationId": "send_sign_in_code_api_auth_code_post",
         "requestBody": {
           "content": {
@@ -3051,6 +3334,56 @@
           }
         },
         "summary": "Sign In"
+      }
+    },
+    "/api/beans/{bean_id}/roast-date": {
+      "put": {
+        "description": "Move a coffee on to a new bag; its shots and other details stay.",
+        "operationId": "update_roast_date_api_beans__bean_id__roast_date_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "bean_id",
+            "required": true,
+            "schema": {
+              "title": "Bean Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoastDateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BeanSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Roast Date"
       }
     },
     "/api/beans/{bean_id}/shots": {
@@ -3543,13 +3876,13 @@
     },
     "/api/logs/manual": {
       "post": {
-        "description": "Add a coffee by hand, with one shot on the active setup. All or nothing.",
+        "description": "Add a coffee by hand, with one shot on the active setup. All or nothing.\n\nWith ``if_exists=\"ask\"``, a coffee the scan would recognise is returned as\n``existing`` and nothing is stored.",
         "operationId": "create_coffee_api_logs_manual_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BeanRecordInput"
+                "$ref": "#/components/schemas/NewCoffeeInput"
               }
             }
           },
@@ -3560,7 +3893,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BeanSavedOut"
+                  "$ref": "#/components/schemas/CoffeeCreatedOut"
                 }
               }
             },
@@ -3704,6 +4037,45 @@
           }
         },
         "summary": "Refresh Recommendation"
+      }
+    },
+    "/api/reports": {
+      "post": {
+        "description": "Take a report in. Sending the same one again changes nothing.",
+        "operationId": "send_bug_report_api_reports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_send_bug_report_api_reports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Bug Report"
       }
     },
     "/api/settings": {

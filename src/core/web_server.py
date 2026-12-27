@@ -14,12 +14,15 @@ from core.admin_db import admin_enabled, warn_if_half_configured
 from core.admin_routes import register_admin_routes
 from core.auth import auth_mode, check_auth_config, warn_if_misconfigured
 from core.bean_lookup import start_nightly
+from core.body_limit import BodyLimit
+from core.bug_reports import warn_if_reports_go_nowhere
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
 from core.gear_lookup import start_gear_lookups
 from core.housekeeping import start_housekeeping
 from core.mailer import warn_if_logging_codes
+from core.request_id import install_request_ids
 from core.routes import register_routes
-from core.routes.common import STATIC_DIR
+from core.routes.common import STATIC_DIR, sound_timer_enabled
 from database.database import engine
 
 logging.basicConfig(
@@ -46,6 +49,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     warn_if_misconfigured()
     if auth_mode() == "accounts":
         warn_if_logging_codes()
+        warn_if_reports_go_nowhere()
     warn_if_half_configured()
     nightly = start_nightly()
     gear_lookups = start_gear_lookups()
@@ -85,6 +89,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for header, value in _SECURITY_HEADERS.items():
             response.headers.setdefault(header, value)
+        if sound_timer_enabled():
+            response.headers["Permissions-Policy"] = (
+                "camera=(self), microphone=(self), geolocation=()"
+            )
         if _must_revalidate(request.url.path):
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -95,7 +103,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 app = FastAPI(
     title="Wasteless Coffee Dial-in Assistant", lifespan=lifespan, openapi_url=None
 )
+# First, so innermost: from further out, its refusal would arrive wrapped in an
+# ExceptionGroup and be answered as a form that could not be read.
+app.add_middleware(BodyLimit)
 app.add_middleware(SecurityHeadersMiddleware)
+install_request_ids(app)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 register_routes(app)
 

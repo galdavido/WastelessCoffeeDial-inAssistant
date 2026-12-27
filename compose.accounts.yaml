@@ -47,6 +47,10 @@ services:
       # Fixed here rather than read from .env, which the other stacks share.
       WCDA_AUTH_MODE: accounts
       WCDA_MAIL: log
+      WCDA_INVITED_EMAILS: "*"
+      # Switches the report form on. WCDA_MAIL=log never mails to it.
+      WCDA_REPORTS_TO: reports@example.com
+      WCDA_CONTACT_EMAIL: help@example.com
       WCDA_AUTH_SECRET: ${WCDA_AUTH_SECRET:?set WCDA_AUTH_SECRET, 32+ characters}
     depends_on:
       db:

@@ -6,6 +6,7 @@ history on the dev and friends instances cannot be deleted through them.
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,12 +20,14 @@ from ..accounts import (
     COOKIE,
     end_session,
     get_or_create_account,
+    normalise_email,
     owner_for,
     start_session,
 )
 from ..api_schemas import CodeSentOut, StatusOut
-from ..auth import accounts_only, current_account
-from ..auth_codes import TooManyCodes, issue_code, normalise_email, redeem_code
+from ..auth import accounts_only, current_account, is_invited
+from ..auth_codes import TooManyCodes, issue_code, redeem_code
+from ..bug_reports import export_screenshots
 from ..db_session import get_db
 from ..housekeeping import sweep_soon
 from ..mailer import MailError, Purpose
@@ -38,6 +41,14 @@ router = APIRouter(dependencies=[Depends(accounts_only)])
 _COOKIE_MAX_AGE_S = 400 * 24 * 3600
 
 
+def _wait_message(seconds: int) -> str:
+    if seconds <= 60:
+        return f"We have just sent a code. You can ask for another in {seconds} s."
+    minutes = -(-seconds // 60)
+    wait = f"{minutes} minutes" if minutes <= 90 else f"{-(-minutes // 60)} hours"
+    return f"Too many codes were asked for. Try again in {wait}."
+
+
 def _send(db: Session, request: Request, email: str, purpose: Purpose) -> str:
     # The peer address only. Behind a proxy, uvicorn fills it in from the
     # proxy it is told to trust; a header read here could be made up.
@@ -47,7 +58,7 @@ def _send(db: Session, request: Request, email: str, purpose: Purpose) -> str:
     except TooManyCodes as exc:
         raise HTTPException(
             status_code=429,
-            detail="Too many codes were asked for. Wait a little and try again.",
+            detail=_wait_message(exc.retry_after_s),
             headers={"Retry-After": str(exc.retry_after_s)},
         ) from exc
     except MailError as exc:
@@ -75,13 +86,15 @@ def _clear_cookie(response: Response) -> None:
 def send_sign_in_code(
     body: EmailInput, request: Request, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
-    """Says the same whether or not the address has an account."""
+    """Says the same whether or not the address is invited or has an account."""
     try:
         email = normalise_email(body.email)
     except ValueError as exc:
         raise HTTPException(
             status_code=422, detail="Enter a valid e-mail address."
         ) from exc
+    if not is_invited(email):
+        return {"challenge_id": secrets.token_urlsafe(24)}  # which no code opens
     return {"challenge_id": _send(db, request, email, "sign_in")}
 
 
@@ -90,7 +103,10 @@ def sign_in(
     body: CodeInput, response: Response, db: Session = Depends(get_db)
 ) -> dict[str, str]:
     """Signs in, creating the account the first time."""
-    account = get_or_create_account(db, _redeem(db, body, "sign_in"))
+    email = _redeem(db, body, "sign_in")
+    if not is_invited(email):  # taken off the list since the code was sent
+        raise _bad_code()
+    account = get_or_create_account(db, email)
     response.set_cookie(
         COOKIE,
         start_session(db, account),
@@ -118,10 +134,11 @@ def sign_out(
 def export_account(
     account: Account = Depends(current_account), db: Session = Depends(get_db)
 ) -> StreamingResponse:
-    """Everything the account has, as a ZIP: data.json and the bag photos."""
+    """Everything the account has, as a ZIP: data.json and every picture."""
+    owner = owner_for(account.id)
     return StreamingResponse(
         stream_export(
-            export_data(db, account), owned_photos(db, owner_for(account.id))
+            export_data(db, account), owned_photos(db, owner), export_screenshots(owner)
         ),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="barista-ai-data.zip"'},

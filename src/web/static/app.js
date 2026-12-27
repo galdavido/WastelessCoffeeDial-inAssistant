@@ -110,6 +110,61 @@ function clearCoffee() {
   currentCoffeeData = null;
   currentBeanId = null;
   currentImageName = null;
+  hideKnownCoffee();
+}
+
+/* "You already have this coffee", with its new bag's roast date on offer.
+   The date is only ever offered: a scan can misread one, and the recipe
+   depends on it. */
+let offeredRoastDate = null;
+
+function hideKnownCoffee() {
+  offeredRoastDate = null;
+  const box = $('known-coffee');
+  if (box) box.hidden = true;
+}
+
+function showKnownCoffee(newRoastDate) {
+  const box = $('known-coffee');
+  if (!box) return;
+  offeredRoastDate = newRoastDate || null;
+  const stored = currentCoffeeData?.roast_date;
+  let text = 'You already have this coffee, so this is its recipe.';
+  if (offeredRoastDate) {
+    text += ` The new bag was roasted ${offeredRoastDate}; `
+      + (stored ? `the recipe still uses ${stored}.` : 'no date is saved yet.');
+  }
+  $('known-coffee-text').textContent = text;
+  $('btn-use-roast-date').hidden = !offeredRoastDate;
+  box.hidden = false;
+}
+
+async function useOfferedRoastDate() {
+  const beanId = currentBeanId;
+  const roastDate = offeredRoastDate;
+  if (!beanId || !roastDate) return;
+  const btn = $('btn-use-roast-date');
+  btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/beans/${beanId}/roast-date`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roast_date: roastDate }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not update the roast date'));
+    // Another coffee may have been opened while this was saving.
+    if (currentBeanId !== beanId) return;
+    hideKnownCoffee();
+    if (await refreshRecommendation({ dose: currentScanDose() })) {
+      renderCoffeeCard(currentCoffeeData);
+      showToast('Roast date updated');
+    }
+  } catch (err) {
+    showError('❌ ' + (err.message || 'Could not update the roast date'));
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /* ── Keyboard dismissal (iOS 26) ───────────────────────────────────────── */
@@ -150,7 +205,9 @@ document.addEventListener('touchend', (e) => {
 
 /* ── Dialogs ────────────────────────────────────────────────────────────── */
 function syncModalScrollLock() {
-  const anyOpen = document.querySelector('.dialog-overlay:not(.hidden)') !== null;
+  const anyOpen = document.querySelector(
+    '.dialog-overlay:not(.hidden), .wizard-overlay:not(.hidden)',
+  ) !== null;
   document.body.classList.toggle('modal-open', anyOpen);
 }
 
@@ -158,6 +215,7 @@ function openDialog(id) {
   const overlay = $(id);
   if (!overlay) return;
   overlay.classList.remove('hidden');
+  if (id !== 'report-dialog') noteEvent('screen', id);
   const body = overlay.querySelector('.dialog-body');
   if (body) body.scrollTop = 0;
   syncModalScrollLock();
@@ -171,13 +229,83 @@ function closeDialog(id) {
 }
 
 let _toastTimer = null;
-function showToast(msg, duration = 2800) {
+function showToast(msg, duration = 2800, button = null) {
   const t = $('toast');
   t.textContent = msg;
+  if (button) t.append(button);
+  t.classList.toggle('has-action', Boolean(button));
   t.classList.remove('hidden');
   if (_toastTimer) clearTimeout(_toastTimer);
   _toastTimer = setTimeout(() => t.classList.add('hidden'), duration);
 }
+
+function hideToast() {
+  clearTimeout(_toastTimer);
+  $('toast').classList.add('hidden');
+}
+
+/* Something failed: say so, and where reports are taken, offer to report it. */
+function showError(msg) {
+  noteEvent('error', msg);
+  // Not over the sign-in screen, which the form would open underneath.
+  if (!reportsEnabled || signInWait) return showToast(msg);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'toast-action';
+  button.textContent = 'Report';
+  button.addEventListener('click', openReport);
+  showToast(msg, 8000, button);
+}
+
+/* ── What happened lately, for a bug report ─────────────────────────────── */
+/* Stays on this device unless a report is sent, and the form shows all of it
+   first. In sessionStorage, because reloading is the first thing people do. */
+const EVENTS = 'wcda-events';
+const MAX_EVENTS = 20;
+let recentEvents = { owner: null, list: [] };
+try {
+  recentEvents = JSON.parse(sessionStorage.getItem(EVENTS)) ?? recentEvents;
+} catch {
+  // Storage is off or damaged: start with none.
+}
+
+function storeEvents() {
+  try {
+    sessionStorage.setItem(EVENTS, JSON.stringify(recentEvents));
+  } catch {
+    // Storage is off: they last until the page is reloaded.
+  }
+}
+
+/* By whole characters, so that an emoji is never cut in half. */
+function clip(text, length) {
+  return Array.from(String(text).replaceAll('\0', '')).slice(0, length).join('');
+}
+
+function noteEvent(kind, text) {
+  recentEvents.list.push({ at: new Date().toISOString(), kind, text: clip(text, 300) });
+  recentEvents.list = recentEvents.list.slice(-MAX_EVENTS);
+  storeEvents();
+}
+
+function clearEvents() {
+  recentEvents = { owner: null, list: [] };
+  storeEvents();
+}
+
+/* What an earlier account did in this tab is not this one's to send. */
+function eventsBelongTo(owner) {
+  if (recentEvents.owner && recentEvents.owner !== owner) clearEvents();
+  recentEvents.owner = owner;
+  storeEvents();
+}
+
+window.addEventListener('error', (e) => {
+  if (e.message) noteEvent('error', `${e.message} (${(e.filename ?? '').split('/').at(-1)}:${e.lineno})`);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  noteEvent('error', e.reason?.message ?? e.reason);
+});
 
 function getApiErrorMessage(payload, fallback) {
   if (!payload) return fallback;
@@ -280,9 +408,20 @@ async function apiFetch(path, options) {
   // Says whose page this is, so the server can refuse it if another tab has
   // signed in as somebody else since.
   const sent = accountOwner
-    ? { ...options, headers: { ...options?.headers, 'X-WCDA-Account': accountOwner } }
+    ? { ...options, headers: { 'X-WCDA-Account': accountOwner, ...options?.headers } }
     : options;
-  const res = await fetch(path, sent);
+  // Without its query, which can hold what somebody typed.
+  const what = `${options?.method ?? 'GET'} ${path.split('?')[0]}`;
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(path, sent);
+  } catch (err) {
+    noteEvent('request', `${what} no answer`);
+    throw err;
+  }
+  const errorCode = res.ok ? '' : ` [${res.headers.get('X-Request-ID') ?? '-'}]`;
+  noteEvent('request', `${what} ${res.status} ${Date.now() - started} ms${errorCode}`);
   if (res.ok) usedAccount = true;
   // Nothing was chosen to brew with. (A 409 can also mean another account.)
   if (res.status === 409 && !/^\/api\/(gear|equipment)/.test(path)) loadGear();
@@ -383,6 +522,7 @@ on('signin-code-form', 'submit', (event) => {
   runStep($('btn-signin-verify'), $('signin-code-error'), async () => {
     await authPost('verify', { challenge_id: id, code: $('signin-code').value });
     rememberCode(null);
+    rememberOwner(null);  // until the server says who this is
     if (usedAccount && email !== accountEmail) {
       // Another person's page. What is half-entered on it is not theirs to
       // save, so start over instead of sending the waiting requests again.
@@ -430,6 +570,7 @@ function showTab(id, { push = true } = {}) {
     b.classList.toggle('active', b.dataset.tab === id);
   });
   currentTab = id;
+  noteEvent('screen', id);
   (TAB_LOADERS[id] || (() => {}))();
   // Give the back gesture something to pop; without this it exits the app.
   if (push && history.state?.tab !== id) history.pushState({ tab: id }, '');
@@ -495,7 +636,7 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
     renderRecipe(data);
     return true;
   } catch (err) {
-    if (!silent) showToast('❌ ' + (err.message || 'Could not update recipe'));
+    if (!silent) showError('❌ ' + (err.message || 'Could not update recipe'));
     return false;
   }
 }
@@ -641,7 +782,7 @@ async function openBean(entry) {
   showPanel('recipe-view');
 }
 
-/* Journey 1: a bag we have never seen. */
+/* Journey 1: a scanned bag, usually one we have never seen. */
 async function analyzeFile(file) {
   clearCoffee();
   showTab('tab-recipe');
@@ -662,6 +803,7 @@ async function analyzeFile(file) {
     renderCoffeeCard(currentCoffeeData);
     renderRecipe(data);
     showRecipeDose(currentCoffeeData);
+    if (data.library_match) showKnownCoffee(data.library_match.new_roast_date);
 
     loadHistory(currentBeanId);
     showPanel('recipe-view');
@@ -669,7 +811,7 @@ async function analyzeFile(file) {
     clearCoffee();
     showPanel('recipe-empty');
     showTab('tab-home');
-    showToast('❌ ' + (err.message || 'Something went wrong'));
+    showError('❌ ' + (err.message || 'Something went wrong'));
   }
 }
 
@@ -736,9 +878,13 @@ on('btn-new-scan', 'click', () => {
 });
 
 /* ── Coffees & settings wiring ─────────────────────────────────────────── */
-on('btn-refresh-logs', 'click', () => loadRecents());
 on('btn-add-log', 'click', () => openRecordEditor());
 on('btn-save-record', 'click', () => saveRecordFromForm());
+on('btn-add-separately', 'click', () => saveRecordFromForm({ ifExists: 'add' }));
+on('btn-open-existing', 'click', () => openExistingFromForm());
+on('btn-use-roast-date', 'click', () => useOfferedRoastDate());
+// The question was about what was typed then; changing it asks again on save.
+on('log-editor-dialog', 'input', () => showExistingInForm(null));
 on('btn-cancel-record', 'click', () => closeRecordEditor());
 GEAR_SLOTS.forEach((slot) => {
   ['gear', 'settings'].forEach((place) => {
@@ -764,16 +910,18 @@ on('equipment-form-temp-controllable', 'change', () => { heatTouched = true; });
 on('btn-delete-equipment', 'click', () => deleteEquipment());
 on('btn-close-equipment', 'click', () => closeDialog('equipment-dialog'));
 
-/* Human "3 days ago" for the card foot — precise dates are noise here; what
-   matters is whether this is the bag you're working through. */
+/* Human "3 days ago" for the card — precise dates are noise here; what matters
+   is whether this is the bag you're working through. Counts calendar days, so
+   last night's shot is yesterday's, not today's. */
 function relativeDay(iso) {
-  if (!iso) return 'never brewed';
+  if (!iso) return 'Not brewed yet';
   const then = new Date(iso);
-  const days = Math.floor((Date.now() - then.getTime()) / 86400000);
-  if (days <= 0) return 'brewed today';
-  if (days === 1) return 'brewed yesterday';
-  if (days < 30) return `brewed ${days} days ago`;
-  return `brewed ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((midnight(new Date()) - midnight(then)) / 86400000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 30) return `${days} days ago`;
+  return then.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 }
 
 /* YYYY-MM-DD in the phone's own timezone, which is what a date input wants. */
@@ -787,82 +935,181 @@ function daysSinceRoast(iso) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 }
 
+/* The last list the server sent. Kept so that switching gear can redraw the
+   cards, and so that a failed refresh leaves them on screen. */
+let cachedCoffees = null;
+let recentsRequest = 0;
+let menuBean = null;
+
+/* Bean fields are free text, and both the scan and the form can leave
+   "Unknown" in them. A blank says the same without shouting. */
+function known(value) {
+  const text = String(value || '').trim();
+  return /^unknown( origin)?$/i.test(text) ? '' : text;
+}
+
+/* "Kingrinder K6", spelled the way /api/logs spells latest_log.grinder. */
+function activeGrinderName() {
+  return currentGear.grinder ? gearName(currentGear.grinder) : null;
+}
+
 async function loadRecents() {
   const list = $('recent-list');
   if (!list) return;
-  list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
+  const request = ++recentsRequest;
+  if (!cachedCoffees) list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
 
   try {
     const response = await apiFetch('/api/logs?limit=20');
     const data = await response.json();
     if (!response.ok) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
-
-    const entries = data.entries || [];
-    if (!entries.length) {
-      list.innerHTML =
-        '<div class="logs-empty">No coffees yet. Scan a bag to get started.</div>';
-      return;
-    }
-
-    list.innerHTML = '';
-    entries.forEach((entry) => {
-      const card = document.createElement('article');
-      card.className = 'log-card is-tappable';
-      card.setAttribute('role', 'button');
-      card.tabIndex = 0;
-
-      const latest = entry.latest_log;
-      const shots = Number(entry.logs_count || 0);
-      const rested = daysSinceRoast(entry.roast_date);
-
-      card.innerHTML = `
-        ${logMedia(entry.origin, latest ? latest.image_url : null)}
-        <div class="log-card-head">
-          <div>
-            <h3 class="log-title">${escapeHtml(entry.roaster)} ${escapeHtml(entry.bean_name)}</h3>
-            <p class="log-meta">${escapeHtml(entry.origin)} • ${escapeHtml(entry.process)} • ${escapeHtml(entry.roast_level)}</p>
-            <p class="lookup-sources" hidden></p>
-          </div>
-          <span class="log-rating">${escapeHtml(String(shots))} shot${shots === 1 ? '' : 's'}</span>
-        </div>
-        <div class="log-foot">
-          <span>${escapeHtml(relativeDay(entry.last_brewed_at))}</span>
-          ${rested !== null ? `<span>${escapeHtml(String(rested))} days off roast</span>` : ''}
-        </div>
-        <div class="log-actions">
-          <button class="btn btn-sm btn-primary js-open-bean">Dial in</button>
-          <button class="btn btn-sm btn-ghost js-edit-record">Edit</button>
-          <button class="btn btn-sm btn-ghost js-delete-record">Delete</button>
-        </div>
-      `;
-
-      renderLookupSources(card.querySelector('.lookup-sources'), entry);
-
-      const open = () => openBean(entry);
-      card.addEventListener('click', open);
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-      });
-      // Secondary actions must not also open the coffee.
-      card.querySelector('.js-open-bean')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        open();
-      });
-      card.querySelector('.js-edit-record')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openRecordEditor(entry);
-      });
-      card.querySelector('.js-delete-record')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteRecord(entry);
-      });
-      wireLogMedia(card);
-      list.appendChild(card);
-    });
+    if (request !== recentsRequest) return;
+    cachedCoffees = data.entries || [];
+    renderRecents();
   } catch (err) {
-    list.innerHTML = `<div class="logs-empty">${escapeHtml(err.message || 'Could not load coffees')}</div>`;
+    if (request !== recentsRequest) return;
+    if (cachedCoffees) showError('⚠️ Could not refresh your coffees');
+    else list.innerHTML = `<div class="logs-empty">${escapeHtml(err.message || 'Could not load coffees')}</div>`;
   }
 }
+
+function renderRecents() {
+  const list = $('recent-list');
+  if (!list || !cachedCoffees) return;
+  if (!cachedCoffees.length) {
+    list.innerHTML = '<div class="logs-empty">No coffees yet. Scan a bag to get started.</div>';
+    return;
+  }
+  list.replaceChildren(...cachedCoffees.map(beanCard));
+}
+
+/* The name is the button and its ::after covers the card, so the whole card
+   opens the coffee while the ⋯ stays a separate control beside it. */
+function beanCard(entry) {
+  const latest = entry.latest_log;
+  const origin = known(entry.origin);
+  const flags = flagsForOrigin(origin);
+  const roast = known(entry.roast_level);
+  const rested = daysSinceRoast(entry.roast_date);
+  // A grind number means something on one grinder only.
+  const grind = latest && latest.grinder === activeGrinderName() ? known(latest.grind_setting) : '';
+
+  const about = [
+    roast && (/roast/i.test(roast) ? roast : `${roast} roast`),
+    known(entry.roaster),
+  ].filter(Boolean).join(' · ');
+  const when = [
+    relativeDay(entry.last_brewed_at),
+    rested !== null && rested >= 0 && `${rested} day${rested === 1 ? '' : 's'} off roast`,
+  ].filter(Boolean).join(' · ');
+
+  const card = document.createElement('article');
+  card.className = 'bean-card';
+  card.innerHTML = `
+    ${originArtwork(flags, entry.bean_name)}
+    <div class="bean-card-top">
+      <span class="bean-origin">${flags.length === 1 ? `${flags[0]} ` : ''}${escapeHtml(origin)}</span>
+      <button class="bean-more" type="button" aria-haspopup="dialog" aria-label="More for ${escapeHtml(entry.bean_name)}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+      </button>
+    </div>
+    <div class="bean-card-foot">
+      <div class="bean-text">
+        <h3 class="bean-name"><button class="bean-open" type="button">${escapeHtml(entry.bean_name)}</button></h3>
+        ${about ? `<p class="bean-line">${escapeHtml(about)}</p>` : ''}
+        <p class="bean-line">${escapeHtml(when)}</p>
+      </div>
+      ${grind ? `<p class="bean-grind"><span class="bean-grind-value${grind.length > 5 ? ' is-long' : ''}">${escapeHtml(grind)}</span> last grind</p>` : ''}
+    </div>
+  `;
+  card.querySelector('.bean-open').addEventListener('click', () => openBean(entry));
+  card.querySelector('.bean-more').addEventListener('click', () => openBeanMenu(entry));
+  return card;
+}
+
+function openBeanMenu(entry) {
+  menuBean = entry;
+  $('bean-menu-title').textContent = entry.bean_name;
+  $('bean-menu-roaster').textContent = known(entry.roaster);
+  $('btn-bean-photo').hidden = !entry.latest_log?.image_url;
+  openDialog('bean-menu-dialog');
+}
+
+function pickFromBeanMenu(action) {
+  const entry = menuBean;
+  closeDialog('bean-menu-dialog');
+  if (entry) action(entry);
+}
+on('btn-bean-photo', 'click', () => pickFromBeanMenu((entry) => openPhotoViewer(entry.latest_log.image_url)));
+on('btn-bean-edit', 'click', () => pickFromBeanMenu(openRecordEditor));
+on('btn-bean-delete', 'click', () => pickFromBeanMenu(deleteRecord));
+
+/* ── Pull to refresh ───────────────────────────────────────────────────── */
+/* The installed app has no browser chrome, so nothing else offers a reload.
+   Only a pull that starts at the very top counts, and only while no dialog is
+   open; the direction of the first move decides whether it is ours. */
+const PULL_TRIGGER = 60;    // px of travel on screen; the finger moves twice that
+const PULL_MAX = 96;
+
+function wirePullToRefresh() {
+  const panel = $('tab-home');
+  const strip = $('pull-refresh');
+  if (!panel || !strip) return;
+
+  let start = null;      // where the finger went down, while the pull may be ours
+  let pulling = false;
+  let distance = 0;
+  let refreshing = false;
+
+  const show = (px) => {
+    distance = px;
+    strip.style.setProperty('--pull', `${px}px`);
+    strip.style.setProperty('--turn', `${px * 3}deg`);
+  };
+
+  panel.addEventListener('touchstart', (e) => {
+    const [t] = e.touches;
+    const ours = e.touches.length === 1 && !refreshing && panel.scrollTop <= 0
+      && !document.body.classList.contains('modal-open');
+    start = ours ? { x: t.clientX, y: t.clientY } : null;
+    if (pulling) { pulling = false; strip.classList.remove('is-pulling'); show(0); }
+  }, { passive: true });
+
+  panel.addEventListener('touchmove', (e) => {
+    if (!start) return;
+    const [t] = e.touches;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!pulling) {
+      if (!dx && !dy) return;
+      if (dy <= Math.abs(dx)) { start = null; return; }
+      pulling = true;
+      strip.classList.add('is-pulling');
+    }
+    if (e.cancelable) e.preventDefault();
+    show(Math.min(PULL_MAX, Math.max(0, dy / 2)));
+  }, { passive: false });
+
+  const release = async (e) => {
+    start = null;
+    if (!pulling) return;
+    pulling = false;
+    strip.classList.remove('is-pulling');
+    if (e.type === 'touchcancel' || distance < PULL_TRIGGER) { show(0); return; }
+
+    refreshing = true;
+    show(PULL_TRIGGER);
+    strip.classList.add('is-refreshing');
+    // On a fast network the reload is over before the eye has seen it start.
+    await Promise.all([loadRecents(), new Promise((done) => setTimeout(done, 500))]);
+    strip.classList.remove('is-refreshing');
+    refreshing = false;
+    show(0);
+  };
+  panel.addEventListener('touchend', release);
+  panel.addEventListener('touchcancel', release);
+}
+wirePullToRefresh();
 
 /* Where a value the nightly lookup filled in came from. Built with DOM calls:
    the address is a stranger's. */
@@ -891,6 +1138,7 @@ function renderLookupSources(box, entry) {
 
 function openRecordEditor(entry = null) {
   editingBeanId = entry ? Number(entry.bean_id) : null;
+  showExistingInForm(null);
   $('log-editor-title').textContent = editingBeanId ? 'Edit Record' : 'Add Record';
 
   $('form-roaster').value = entry?.roaster || '';
@@ -917,7 +1165,36 @@ function closeRecordEditor() {
   closeDialog('log-editor-dialog');
 }
 
-async function saveRecordFromForm() {
+/* The coffee being added is already in the library: open that one, or add a
+   second one on purpose. `saved` is the server's answer, null to clear. */
+let existingBeanId = null;
+
+function showExistingInForm(saved) {
+  existingBeanId = saved ? Number(saved.bean_id) : null;
+  const box = $('form-existing');
+  if (!box) return;
+  box.hidden = !saved;
+  $('btn-save-record').hidden = Boolean(saved);
+  if (!saved) return;
+  const { name, roaster, shots_count: shots } = saved.existing;
+  const typedShot = ['form-grind-setting', 'form-dose', 'form-yield', 'form-time', 'form-rating', 'form-notes']
+    .some((id) => $(id).value.trim());
+  $('form-existing-text').textContent =
+    `You already have ${name} from ${roaster}, with ${shots} ${shots === 1 ? 'shot' : 'shots'}.`
+    + (typedShot ? ' Opening it discards the dial-in you typed here.' : '');
+}
+
+async function openExistingFromForm() {
+  const beanId = existingBeanId;
+  if (!beanId) return;
+  const typedDate = $('form-roast-date').value || null;
+  closeRecordEditor();
+  await openBean({ bean_id: beanId });
+  if (currentBeanId !== beanId || !currentCoffeeData) return;
+  showKnownCoffee(typedDate !== currentCoffeeData.roast_date ? typedDate : null);
+}
+
+async function saveRecordFromForm({ ifExists = 'ask' } = {}) {
   const payload = {
     roaster: $('form-roaster').value.trim(),
     name: $('form-name').value.trim(),
@@ -940,6 +1217,8 @@ async function saveRecordFromForm() {
     return;
   }
 
+  if (!editingBeanId) payload.if_exists = ifExists;
+
   try {
     const url = editingBeanId ? `/api/logs/${editingBeanId}` : '/api/logs/manual';
     const method = editingBeanId ? 'PUT' : 'POST';
@@ -950,12 +1229,16 @@ async function saveRecordFromForm() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Save failed'));
+    if (data.existing) {
+      showExistingInForm(data);
+      return;
+    }
 
     closeRecordEditor();
     await loadRecents();
     showToast('Record saved');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save record'));
+    showError('❌ ' + (err.message || 'Could not save record'));
   }
 }
 
@@ -976,15 +1259,14 @@ async function deleteRecord(entry) {
     await loadRecents();
     showToast('Record deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete record'));
+    showError('❌ ' + (err.message || 'Could not delete record'));
   }
 }
 
 /* ── Origin artwork ─────────────────────────────────────────────────────────
-   Coffee-bag photos are kept in the database but not shown in the log list.
-   Instead each bean gets a stylised highland scene generated from its origin.
-   The drawing is a pure function of the origin string, so the same country
-   always renders identically - no fetching, no caching, works offline. */
+   Each coffee gets a stylised highland scene in the colours of its origin's
+   flag. The drawing is a pure function of origin and name, so a coffee always
+   looks the same - no fetching, no caching, works offline. */
 
 // Coffee-growing origins -> flag emoji. Regions map to their country so
 // "Ethiopia Yirgacheffe" and "Yirgacheffe" both resolve.
@@ -1008,12 +1290,57 @@ const ORIGIN_FLAGS = [
   ['philippines', '🇵🇭'], ['yemen', '🇾🇪'], ['hawaii', '🇺🇸'], ['kona', '🇺🇸'],
 ];
 
-function flagForOrigin(origin) {
+/* Hue, saturation, and how light the tone sits against its neighbours. Flag
+   colours, but dulled to the range the rest of the app lives in. */
+const TONES = {
+  blue: [220, 38, 1.05], sky: [206, 40, 1.2], green: [141, 31, 0.92],
+  yellow: [44, 46, 0.9], orange: [26, 48, 0.95], red: [4, 44, 1],
+  black: [30, 12, 0.55], white: [208, 16, 1.3], dusk: [262, 16, 0.95],
+  slate: [216, 16, 0.75],
+  // Suns.
+  gold: [47, 72, 62], pale: [24, 40, 78], ember: [14, 60, 58],
+};
+/* Sky, sun, then the ridges from far to near. The far ridge is the one a
+   blend borrows, so it carries the country's most telling colour. */
+const FLAG_SCENES = {
+  '🇪🇹': 'blue gold green yellow red', '🇰🇪': 'red pale green red black',
+  '🇹🇿': 'sky gold green black green', '🇷🇼': 'sky gold yellow green green',
+  '🇧🇮': 'red pale green white green', '🇺🇬': 'yellow gold red black black',
+  '🇨🇩': 'sky gold red yellow blue', '🇲🇼': 'black ember red green green',
+  '🇿🇲': 'green ember orange red black', '🇨🇴': 'blue gold yellow blue red',
+  '🇧🇷': 'blue gold green green green', '🇵🇪': 'red pale white red red',
+  '🇧🇴': 'red gold yellow green green', '🇪🇨': 'yellow gold blue blue red',
+  '🇻🇪': 'yellow gold blue red red', '🇬🇹': 'sky pale white sky white',
+  '🇨🇷': 'blue pale red red blue', '🇳🇮': 'sky pale white sky sky',
+  '🇭🇳': 'sky pale sky white sky', '🇸🇻': 'blue pale white blue blue',
+  '🇵🇦': 'blue pale white red blue', '🇲🇽': 'green pale white red red',
+  '🇯🇲': 'green gold yellow black green', '🇨🇺': 'blue pale red white blue',
+  '🇭🇹': 'blue pale blue red red', '🇩🇴': 'blue pale white red red',
+  '🇮🇩': 'red pale red white white', '🇵🇬': 'red gold yellow black black',
+  '🇹🇱': 'red gold black yellow red', '🇻🇳': 'red gold red red yellow',
+  '🇮🇳': 'orange pale orange white green', '🇹🇭': 'red pale white blue blue',
+  '🇱🇦': 'red pale blue blue red', '🇨🇳': 'red gold red red red',
+  '🇵🇭': 'blue gold red white red', '🇾🇪': 'red pale white black black',
+  '🇺🇸': 'blue pale white red blue',
+};
+const DUSK_SCENE = 'dusk ember dusk dusk dusk';
+
+/* Every country an origin names, in the order it names them. */
+function flagsForOrigin(origin) {
   const text = String(origin || '').toLowerCase();
-  for (const [needle, flag] of ORIGIN_FLAGS) {
-    if (text.includes(needle)) return flag;
-  }
-  return '🌍';
+  const found = ORIGIN_FLAGS
+    .map(([needle, flag]) => ({ flag, at: text.indexOf(needle) }))
+    .filter(({ at }) => at >= 0)
+    .sort((a, b) => a.at - b.at);
+  return [...new Set(found.map(({ flag }) => flag))];
+}
+
+function sceneFor(flags) {
+  if (!flags.length) return DUSK_SCENE.split(' ');
+  if (flags.length === 1) return FLAG_SCENES[flags[0]].split(' ');
+  // A blend: a neutral sky and one ridge from each of up to three countries.
+  const ridges = [0, 1, 2].map((i) => FLAG_SCENES[flags[i % Math.min(3, flags.length)]].split(' ')[2]);
+  return ['slate', 'gold', ...ridges];
 }
 
 // FNV-1a: small, stable, and well spread for short strings.
@@ -1027,27 +1354,24 @@ function hashString(value) {
   return h >>> 0;
 }
 
-function originArtwork(origin) {
-  const label = String(origin || '').trim() || 'Unknown origin';
-  const h = hashString(label);
+let artworkCount = 0;
 
-  // A wide viewBox close to the banner's real aspect ratio, so the non-uniform
-  // stretch is negligible. The sun is a soft radial glow rather than a hard
-  // circle - a glow still reads correctly if it is stretched slightly.
+function originArtwork(flags, name) {
   const W = 400;
   const H = 120;
+  const h = hashString(name);
+  // Two coffees from one country share the colours, never the skyline.
+  const sunX = 200 + ((h >>> 5) % 120);
+  const sunY = 30 + ((h >>> 11) % 16);
+  const seed = ((h >>> 3) % 1000) / 100;
+  const uid = `oa${++artworkCount}`;
 
-  // Derive every varying quantity from a different slice of the hash. The sky
-  // is confined to a dusk band and desaturated: a full-spectrum hue varied per
-  // origin, which is what this used to do, fights the muted palette the rest of
-  // the app is built from. The sun stays clay whatever the sky does, and that
-  // is what ties every card back to the accent.
-  const hue = 186 + (h % 150);
-  const hue2 = hue + 10 + ((h >> 9) % 22);
-  const sunHue = 26 + ((h >> 7) % 12);
-  const sunX = 250 + ((h >> 5) % 110);        // right-hand side
-  const sunY = 26 + ((h >> 11) % 16);
-  const seed = ((h >> 3) % 1000) / 100;
+  const [sky, sun, ...ridges] = sceneFor(flags);
+  const tone = (key, light) => {
+    const [hue, sat, lift] = TONES[key];
+    return `hsl(${hue} ${sat}% ${(light * lift).toFixed(1)}%)`;
+  };
+  const glow = `hsl(${TONES[sun][0]} ${TONES[sun][1]}% ${TONES[sun][2]}%)`;
 
   // Ridge lines: two sine components so the skyline is irregular, not a wave.
   const ridge = (base, amp, phase) => {
@@ -1056,63 +1380,29 @@ function originArtwork(origin) {
                     0.38 * Math.sin((x / W) * 11.3 + phase * 1.9));
     const pts = [];
     for (let x = 0; x <= W; x += 10) pts.push(`${x},${y(x).toFixed(1)}`);
-    return `M0,${H} L0,${y(0).toFixed(1)} L${pts.join(' L')} L${W},${H} Z`;
+    return `M0,${H} L${pts.join(' L')} L${W},${H} Z`;
   };
 
-  const uid = `oa${h.toString(36)}`;
-
   return `
-    <div class="origin-art" role="img" aria-label="Illustration for ${escapeHtml(label)}">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="${uid}s" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="hsl(${hue} 26% 26%)"/>
-            <stop offset="100%" stop-color="hsl(${hue2} 22% 11%)"/>
-          </linearGradient>
-          <radialGradient id="${uid}g">
-            <stop offset="0%" stop-color="hsl(${sunHue} 62% 70%)" stop-opacity=".85"/>
-            <stop offset="45%" stop-color="hsl(${sunHue} 58% 58%)" stop-opacity=".34"/>
-            <stop offset="100%" stop-color="hsl(${sunHue} 55% 52%)" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <rect width="${W}" height="${H}" fill="url(#${uid}s)"/>
-        <circle cx="${sunX}" cy="${sunY}" r="46" fill="url(#${uid}g)"/>
-        <path d="${ridge(70, 26, seed * 1.3)}"       fill="hsl(${hue} 20% 18%)"/>
-        <path d="${ridge(88, 21, seed * 2.1 + 2)}"   fill="hsl(${hue} 22% 12%)"/>
-        <path d="${ridge(106, 15, seed * 1.7 + 4)}"  fill="hsl(${hue} 24% 7%)"/>
-      </svg>
-      <div class="origin-art-label">
-        <span class="origin-art-flag">${flagForOrigin(label)}</span>
-        <span class="origin-art-name">${escapeHtml(label)}</span>
-      </div>
-    </div>
+    <svg class="bean-art" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}s" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${tone(sky, 28)}"/>
+          <stop offset="100%" stop-color="${tone(sky, 15)}"/>
+        </linearGradient>
+        <radialGradient id="${uid}g">
+          <stop offset="0%" stop-color="${glow}" stop-opacity=".62"/>
+          <stop offset="45%" stop-color="${glow}" stop-opacity=".24"/>
+          <stop offset="100%" stop-color="${glow}" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="${W}" height="${H}" fill="url(#${uid}s)"/>
+      <circle cx="${sunX}" cy="${sunY}" r="44" fill="url(#${uid}g)"/>
+      <path d="${ridge(66, 24, seed * 1.3)}"      fill="${tone(ridges[0], 26)}"/>
+      <path d="${ridge(86, 18, seed * 2.1 + 2)}"  fill="${tone(ridges[1], 17)}"/>
+      <path d="${ridge(106, 12, seed * 1.7 + 4)}" fill="${tone(ridges[2], 10)}"/>
+    </svg>
   `;
-}
-
-/* Media strip for a log card: slide 1 is the generated origin scene, slide 2
-   the bag photo the user took (when there is one). Swiping is native CSS
-   scroll-snap; the dots just mirror and drive the scroll position. */
-function logMedia(origin, imageUrl) {
-  const slides = [`<div class="log-media-slide">${originArtwork(origin)}</div>`];
-  if (imageUrl) {
-    slides.push(
-      `<div class="log-media-slide">
-         <img class="log-photo" src="${escapeHtml(imageUrl)}" alt="Photo of the coffee bag" loading="lazy">
-       </div>`
-    );
-  }
-
-  const dots = slides.length > 1
-    ? `<div class="log-media-dots">${slides
-        .map((_, i) => `<button class="log-dot${i === 0 ? ' active' : ''}" type="button"
-             aria-label="Show image ${i + 1} of ${slides.length}"></button>`)
-        .join('')}</div>`
-    : '';
-
-  return `<div class="log-media">
-            <div class="log-media-track">${slides.join('')}</div>
-            ${dots}
-          </div>`;
 }
 
 /* Full-screen photo viewer. Shows the photo at its own aspect ratio; the
@@ -1134,40 +1424,6 @@ function closePhotoViewer() {
 }
 
 on('btn-close-photo', 'click', () => closePhotoViewer());
-
-function wireLogMedia(card) {
-  const photo = card.querySelector('.log-photo');
-  if (photo) {
-    photo.addEventListener('click', () => openPhotoViewer(photo.src, photo.alt));
-  }
-
-  const track = card.querySelector('.log-media-track');
-  const dots = [...card.querySelectorAll('.log-dot')];
-  if (!track || dots.length < 2) return;
-
-  const currentIndex = () =>
-    track.clientWidth ? Math.round(track.scrollLeft / track.clientWidth) : 0;
-
-  const sync = () => {
-    const index = currentIndex();
-    dots.forEach((dot, i) => dot.classList.toggle('active', i === index));
-  };
-
-  let frame = 0;
-  track.addEventListener('scroll', () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      sync();
-    });
-  }, { passive: true });
-
-  dots.forEach((dot, i) => {
-    dot.addEventListener('click', () => {
-      track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
-    });
-  });
-}
 
 /* Decimal fields are type="text" inputmode="decimal", not type="number": a
    phone set to a comma locale (hu, de, ...) offers only "," on that keypad,
@@ -1975,6 +2231,7 @@ function advanceTimer() {
     case 'pulling':
       wizMarks.stop = now;
       setTimerStage('done');
+      soundFinish();
       break;
     default:
       break;    // 'done' — use Next; another tap must not restart the shot
@@ -1990,6 +2247,7 @@ function skipToPull() {
 function resetTimer() {
   wizMarks = { start: null, pressure: null, pull: null, stop: null };
   setTimerStage('idle');
+  soundForget();
 }
 
 function wizTimedShot() {
@@ -2025,7 +2283,7 @@ function showWizStep(step) {
     }
   }
   if (step === 1) Object.keys(dials).forEach(syncDial);
-  if (step === 2) renderTimerPlan();
+  if (step === 2) { renderTimerPlan(); soundListen(); } else soundFinish();
   updateWizardChrome();
 }
 
@@ -2282,6 +2540,7 @@ function openShotWizard() {
   Object.entries(dialSpecs()).forEach(([name, spec]) => drawDial(name, spec));
   // Shown first: a tape inside a hidden overlay cannot be scrolled into place.
   $('shot-wizard').classList.remove('hidden');
+  noteEvent('screen', 'shot-wizard');
   showWizStep(1);
   document.body.classList.add('modal-open');
   acquireWakeLock();
@@ -2289,6 +2548,7 @@ function openShotWizard() {
 
 function closeShotWizard() {
   stopTicker();
+  soundClose();
   $('shot-wizard')?.classList.add('hidden');
   syncModalScrollLock();
   releaseWakeLock();
@@ -2322,6 +2582,14 @@ document.addEventListener('visibilitychange', () => {
 on('timer-surface', 'click', () => advanceTimer());
 on('btn-timer-skip', 'click', (e) => { e.stopPropagation(); skipToPull(); });
 on('btn-timer-reset', 'click', (e) => { e.stopPropagation(); resetTimer(); });
+on('sound-on', 'change', (e) => soundToggle(e.target.checked));
+on('btn-sound-teach', 'click', () => soundTeachOpen());
+on('btn-sound-record', 'click', () => soundTeachRecord());
+on('btn-sound-teach-close', 'click', () => soundTeachClose());
+on('btn-sound-compare', 'click', () => soundCompareOpen());
+on('btn-sound-copy', 'click', () => soundCopy());
+on('btn-sound-clear', 'click', () => soundClear());
+on('btn-sound-compare-close', 'click', () => closeDialog('sound-compare-dialog'));
 on('btn-wizard-exit', 'click', () => closeShotWizard());
 on('btn-wiz-back', 'click', () => showWizStep(Math.max(1, wizStep - 1)));
 
@@ -2422,6 +2690,7 @@ async function saveFeedback(worked) {
     if (saved.bean_id) currentBeanId = Number(saved.bean_id);
     currentImageName = null;
 
+    soundKeepShot(wizMarks);
     closeShotWizard();
     // That recommendation has been consumed. Clearing it here is what stops
     // a second shot being logged against the same recommendation_id.
@@ -2441,11 +2710,299 @@ async function saveFeedback(worked) {
         : 'Every measured shot sharpens the next recommendation.';
     }
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save'));
+    showError('❌ ' + (err.message || 'Could not save'));
   } finally {
     if (next) { next.disabled = false; next.textContent = nextLabel; }
   }
 }
+
+/* ── Reporting a problem (accounts mode only) ───────────────────────────── */
+let reportsEnabled = false;
+/* What the open form will send, fixed when it opened: { id, details }, and
+   whose report it is. */
+let reportDraft = null;
+let reportOwner = null;
+let reportTried = null;
+let reportSending = false;
+let reportFiles = [];
+const MAX_SCREENSHOTS = 3;
+const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
+const SCREENSHOT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/* Who used the app last, so that a page opened without a connection knows
+   whose report it is keeping. */
+const REPORT_OWNER = 'wcda-report-owner';
+
+function lastOwner() {
+  try {
+    return localStorage.getItem(REPORT_OWNER);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOwner(owner) {
+  try {
+    if (owner) localStorage.setItem(REPORT_OWNER, owner);
+    else localStorage.removeItem(REPORT_OWNER);
+  } catch {
+    // Storage is off: reports are not kept while offline.
+  }
+}
+
+function setReporting(enabled) {
+  reportsEnabled = enabled;
+  if ($('report-group')) $('report-group').hidden = !enabled;
+}
+
+/* For someone who cannot sign in, and so cannot reach the form. */
+function showContact(address) {
+  const link = $('signin-contact');
+  if (!link) return;
+  link.hidden = !address;
+  if (!address) return;
+  const body = `\n\n---\nApp v${BUNDLE_VERSION}\n${navigator.userAgent}`;
+  link.href = `mailto:${address}?subject=${encodeURIComponent("Barista AI: can't sign in")}`
+    + `&body=${encodeURIComponent(body)}`;
+}
+
+function reportDetails() {
+  const whole = (value) => (Number.isInteger(value) ? value : null);
+  const wizardOpen = !$('shot-wizard').classList.contains('hidden');
+  return {
+    app_version: BUNDLE_VERSION,
+    server_version: serverAssetVersion,
+    engine_version: engineVersion,
+    user_agent: clip(navigator.userAgent, 500),
+    screen_size: `${window.innerWidth}x${window.innerHeight}`,
+    language: clip(navigator.language ?? '', 100),
+    installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    online: navigator.onLine,
+    screen: wizardOpen ? `shot-wizard step ${wizStep}` : currentTab,
+    dialog: [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1)?.id ?? null,
+    bean_id: whole(currentBeanId),
+    recommendation_id: whole(currentRecommendationId),
+    events: [...recentEvents.list],
+  };
+}
+
+/* What was typed or picked stays if the form is closed without sending. */
+function openReport() {
+  hideToast();
+  if (reportSending) {
+    openDialog('report-dialog');  // the one still on its way
+    return;
+  }
+  reportOwner = accountOwner ?? lastOwner();
+  if (reportOwner) eventsBelongTo(reportOwner);
+  reportTried = null;
+  reportDraft = { id: crypto.randomUUID(), details: reportDetails() };
+  $('report-details').textContent = JSON.stringify(reportDraft.details, null, 2);
+  $('report-more').open = false;
+  $('report-reply').textContent = accountEmail
+    ? `We can answer you at ${accountEmail}.`
+    : 'We can answer you at the address you sign in with.';
+  $('report-error').textContent = '';
+  openDialog('report-dialog');
+}
+
+function renderReportFiles() {
+  const list = $('report-shots');
+  list.replaceChildren(...reportFiles.map((file, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'report-shot';
+    button.setAttribute('aria-label', `Remove screenshot ${i + 1}`);
+    const img = document.createElement('img');
+    img.alt = '';
+    // A data: URL, because the CSP allows no blob: pictures.
+    const reader = new FileReader();
+    reader.onload = () => { img.src = reader.result; };
+    reader.readAsDataURL(file);
+    button.append(img);
+    button.addEventListener('click', () => {
+      reportFiles = reportFiles.filter((f) => f !== file);
+      renderReportFiles();
+    });
+    return button;
+  }));
+  $('btn-report-add').hidden = reportFiles.length >= MAX_SCREENSHOTS;
+}
+
+function postReport(owner, report, files) {
+  const body = new FormData();
+  body.append('report', JSON.stringify(report));
+  files.forEach((file, i) => body.append('screenshots', file, `screenshot-${i + 1}`));
+  // Refused if somebody else has signed in here since it was written.
+  const headers = owner ? { 'X-WCDA-Account': owner } : {};
+  return apiFetch('/api/reports', { method: 'POST', body, headers });
+}
+
+/* Reports that could not be sent yet, screenshots included, by their id. */
+function keptReports(mode, action) {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open('wcda-reports', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('reports', { keyPath: 'id' });
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const work = db.transaction('reports', mode);
+      const request = action(work.objectStore('reports'));
+      work.oncomplete = () => { db.close(); resolve(request.result); };
+      work.onabort = () => { db.close(); reject(work.error); };
+    };
+  });
+}
+
+/* Copies the pictures: the phone may move or delete the originals. */
+async function keepReport(owner, report, files) {
+  const pictures = await Promise.all(files.map(async (file) => (
+    { type: file.type, data: await file.arrayBuffer() }
+  )));
+  await keptReports('readwrite', (store) => store.put({ id: report.id, owner, report, pictures }));
+}
+
+function dropReport(id) {
+  return keptReports('readwrite', (store) => store.delete(id));
+}
+
+let sendingReports = false;
+
+/* Only this account's: another person's wait until they are back. */
+async function sendWaitingReports() {
+  if (sendingReports || !reportsEnabled || !accountOwner) return;
+  sendingReports = true;
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    for (const { id, owner, report, pictures } of kept) {
+      if (owner !== accountOwner) continue;
+      if (reportSending && id === reportDraft.id) continue;  // on its way already
+      const files = pictures.map(({ type, data }) => new Blob([data], { type }));
+      const refused = (res) => [400, 413, 422].includes(res.status);
+      let res = await postReport(owner, report, files);
+      const withoutPictures = refused(res) && files.length > 0;
+      // The words matter more than a picture the server cannot read.
+      if (withoutPictures) res = await postReport(owner, report, []);
+      if (res.ok) {
+        await dropReport(id);
+        showToast(withoutPictures
+          ? 'Your saved report was sent, but its screenshots could not be read.'
+          : 'Your saved report was sent.', 6000);
+      } else if (refused(res) && !$('report-text').value) {
+        // It would be refused every time, so hand it back instead.
+        openReport();
+        $('report-text').value = report.text;
+        $('report-error').textContent = 'This saved report could not be sent. Please send it again.';
+        await dropReport(id);
+        break;
+      }
+    }
+  } catch {
+    // Still no connection, or no storage: next time.
+  } finally {
+    sendingReports = false;
+  }
+}
+
+async function forgetReports(owner) {
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    await Promise.all(kept.filter((r) => r.owner === owner).map((r) => dropReport(r.id)));
+  } catch {
+    // Without storage there are none.
+  }
+}
+
+window.addEventListener('online', () => {
+  if (accountOwner) sendWaitingReports();
+  else if (reportsEnabled) loadVersion();  // which finds out who this is, then sends
+});
+
+function reportDone(message) {
+  $('report-text').value = '';
+  reportFiles = [];
+  renderReportFiles();
+  closeDialog('report-dialog');
+  showToast(message, 4000);
+}
+
+on('btn-report', 'click', openReport);
+on('btn-report-cancel', 'click', () => closeDialog('report-dialog'));
+on('btn-report-add', 'click', () => $('report-files').click());
+on('report-files', 'change', (event) => {
+  const picked = [...event.target.files];
+  // Checked here too, because a report kept offline cannot ask again.
+  const good = picked.filter((file) => (
+    SCREENSHOT_TYPES.includes(file.type) && file.size <= MAX_SCREENSHOT_BYTES
+  ));
+  reportFiles = [...reportFiles, ...good].slice(0, MAX_SCREENSHOTS);
+  event.target.value = '';  // so that the same picture can be picked again
+  $('report-error').textContent = good.length === picked.length
+    ? ''
+    : 'Screenshots must be JPEG, PNG or WebP pictures of at most 8 MB.';
+  renderReportFiles();
+});
+
+/* Kept on the phone before it is sent, not after sending fails: while it waits
+   for a sign-in code or a slow upload, the phone may drop the app. */
+async function sendReport() {
+  const text = $('report-text').value;
+  if (!text.trim()) {
+    $('report-text').focus();
+    throw new Error('Say what happened first.');
+  }
+  const owner = reportOwner;
+  const files = reportFiles;
+  // Changed after a send whose fate is unknown: a new report, or the server
+  // would take it for the old one and drop the change.
+  if (reportTried && (reportTried.text !== text || reportTried.files !== files)) {
+    reportDraft.id = crypto.randomUUID();
+  }
+  reportTried = { text, files };
+  const report = { ...reportDraft, text };
+  let kept = false;
+  if (owner) {
+    kept = await keepReport(owner, report, files).then(() => true, () => false);
+  }
+
+  let res = null;
+  try {
+    res = await postReport(owner, report, files);
+  } catch {
+    // No connection.
+  }
+  const later = !res || res.status >= 500 || res.status === 409;
+  if (later && !kept) {
+    throw new Error(res ? 'Something went wrong. Try again.' : 'No connection. Try again.');
+  }
+  if (!later && kept) await dropReport(report.id).catch(() => {});
+  if (res?.status === 409) {
+    reportDone('Another account is signed in here now. Your report waits until you are back.');
+  } else if (later) {
+    reportDone(res
+      ? 'It could not be sent now. The app will try again later.'
+      : 'No connection. Your report will be sent when you are back online.');
+  } else if (res.ok) {
+    reportDone('Thanks, your report was sent.');
+  } else {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+  }
+}
+
+on('btn-report-send', 'click', () => {
+  if (reportSending) return;
+  const button = $('btn-report-send');
+  const fields = $('report-dialog').querySelector('.dialog-body');
+  reportSending = true;
+  fields.inert = true;
+  button.textContent = 'Sending…';
+  runStep(button, $('report-error'), sendReport).finally(() => {
+    reportSending = false;
+    fields.inert = false;
+    button.textContent = 'Send';
+  });
+});
 
 /* ── Settings ───────────────────────────────────────────────────────────── */
 // Who the server says we are. Only meaningful on the shared instance, so the
@@ -2461,6 +3018,9 @@ async function loadAccount() {
     if (data.auth_mode === 'accounts') {
       accountEmail = data.email;
       accountOwner = data.owner;
+      eventsBelongTo(accountOwner);
+      if (reportsEnabled) rememberOwner(accountOwner);
+      sendWaitingReports();
     }
     $('account-owner').textContent = data.email ?? data.owner;
     // Signing out, downloading and deleting exist in accounts mode only.
@@ -2477,16 +3037,18 @@ on('btn-export', 'click', async () => {
     if (!(await apiFetch('/api/whoami')).ok) throw new Error();
     $('export-link').click();
   } catch {
-    showToast('❌ Could not download your data');
+    showError('❌ Could not download your data');
   }
 });
 
 on('btn-sign-out', 'click', async () => {
   try {
     await authPost('sign-out', {});
+    clearEvents();
+    rememberOwner(null);
     location.reload();
   } catch {
-    showToast('❌ Could not sign out. Try again.');
+    showError('❌ Could not sign out. Try again.');
   }
 });
 
@@ -2530,6 +3092,9 @@ on('btn-delete-confirm', 'click', () => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
     if (!sending) {
+      clearEvents();
+      rememberOwner(null);
+      await forgetReports(accountOwner);
       location.reload();
       return;
     }
@@ -2545,7 +3110,7 @@ async function loadSettings() {
     const set = await res.json();
     $('dose-input').value = set.dose_g ?? '';
   } catch {
-    showToast('⚠️ Could not load settings');
+    showError('⚠️ Could not load settings');
   }
 }
 
@@ -2572,12 +3137,13 @@ async function loadGear() {
     renderGear();
     if (!gearChosen()) openGearDialog();
   } catch (err) {
-    showToast('⚠️ ' + (err.message || 'Could not load your gear'));
+    showError('⚠️ ' + (err.message || 'Could not load your gear'));
   }
 }
 
 function renderGear() {
   $('gear-chip-name').textContent = gearChosen() ? gearLabel() : 'Your gear';
+  renderRecents();  // the last grind shows only for this grinder
 
   GEAR_SLOTS.forEach((slot) => {
     const items = cachedEquipmentLibrary[`${slot}s`];
@@ -2673,7 +3239,7 @@ async function saveGear(grinderId, machineId) {
   } catch (err) {
     lockGearLists(false);
     renderGear();  // the lists go back to what is really chosen
-    showToast('❌ ' + (err.message || 'Could not save your gear'));
+    showError('❌ ' + (err.message || 'Could not save your gear'));
     return false;
   }
 }
@@ -2919,7 +3485,7 @@ async function saveEquipmentFromForm() {
     if (added) await pickGear(slotFor(data.equipment.type), data.equipment.id);
     else showToast('Saved');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save equipment'));
+    showError('❌ ' + (err.message || 'Could not save equipment'));
   } finally {
     button.disabled = false;
   }
@@ -2938,7 +3504,7 @@ async function deleteEquipment() {
     await loadGear();
     showToast('Deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete it'));
+    showError('❌ ' + (err.message || 'Could not delete it'));
   }
 }
 
@@ -2961,7 +3527,7 @@ async function putJson(url, body, successMsg) {
     }
     showToast('' + successMsg);
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Request failed'));
+    showError('❌ ' + (err.message || 'Request failed'));
   }
 }
 
@@ -2978,6 +3544,7 @@ function escapeHtml(value) {
 const DIALOG_DISMISS = {
   'photo-viewer': () => closePhotoViewer(),
   'grind-dialog': () => closeDialog('grind-dialog'),
+  'sound-teach-dialog': () => soundTeachClose(),
   'log-editor-dialog': () => closeRecordEditor(),
   // Until both are chosen there is nothing behind it to go back to.
   'gear-dialog': () => { if (gearChosen()) closeDialog('gear-dialog'); },
@@ -2995,7 +3562,7 @@ document.querySelectorAll('.dialog-overlay').forEach(overlay => {
 
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || signInWait) return;
-  // The last one is on top.
+  // The last one is the one on top: the report form can open over another.
   const open = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
   if (open) dismissDialog(open.id);
 });
@@ -3017,7 +3584,11 @@ async function loadVersion() {
     authMode = data.auth_mode ?? null;
     // Early, so a page knows whose it is before a session can end on it.
     if (authMode === 'accounts') loadAccount();
+    $('scan-notice').hidden = authMode !== 'accounts';
+    setReporting(data.bug_reports === true);
+    showContact(data.contact_email);
     aiEnabled = data.ai_suggestion === true;
+    soundEnabled = data.sound_timer === true;
     if ($('ai-card')) $('ai-card').hidden = !aiEnabled;
 
     if (serverAssetVersion && BUNDLE_VERSION && serverAssetVersion !== BUNDLE_VERSION) {
@@ -3029,6 +3600,8 @@ async function loadVersion() {
     }
   } catch {
     // Offline: keep showing the honest local number rather than guessing.
+    // Somebody remembered here means that this server takes reports.
+    if (lastOwner()) setReporting(true);
   }
 }
 

@@ -8,12 +8,14 @@ the integration path.
 from __future__ import annotations
 
 import unittest
+from datetime import date
 
 from core.brewing import ShotRecord, value_of
 from core.retrieval import (
     BeanFeatures,
     canonical_process,
     classify_tier,
+    days_off_roast,
     similarity,
 )
 
@@ -49,6 +51,16 @@ class TestSimilarity(unittest.TestCase):
         known = BeanFeatures(roast_level_ord=3, process="Washed", origin="Kenya")
         unknown = BeanFeatures()
         self.assertEqual(similarity(known, unknown), 0.0)
+
+
+class TestDaysOffRoast(unittest.TestCase):
+    def test_age_is_counted_from_the_roast_date(self) -> None:
+        self.assertEqual(days_off_roast(date(2026, 9, 1), date(2026, 9, 11)), 10)
+        self.assertIsNone(days_off_roast(None, date(2026, 9, 11)))
+
+    def test_a_shot_from_an_earlier_bag_has_no_known_age(self) -> None:
+        """A newer bag moves the coffee's roast date past its older shots."""
+        self.assertIsNone(days_off_roast(date(2026, 9, 12), date(2026, 9, 11)))
 
 
 class TestColdStartCascade(unittest.TestCase):

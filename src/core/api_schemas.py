@@ -94,7 +94,7 @@ class CoffeeDataOut(BaseModel):
 
 
 class RecommendationOut(_Strict):
-    """``POST /api/analyze`` and ``POST /api/recommendation``."""
+    """``POST /api/recommendation``, and the base of a scan's answer."""
 
     coffee_data: CoffeeDataOut
     recommendation_id: int | None
@@ -104,6 +104,22 @@ class RecommendationOut(_Strict):
     tier: str
     protocol: str | None
     suggestion: SuggestionOut | None
+
+
+class LibraryMatchOut(_Strict):
+    """The scanned bag is a coffee the user already has.
+
+    ``new_roast_date`` is the date printed on this bag when it differs from the
+    stored one: offered to the user, never applied by the scan.
+    """
+
+    new_roast_date: str | None
+
+
+class ScanOut(RecommendationOut):
+    """``POST /api/analyze``."""
+
+    library_match: LibraryMatchOut | None
 
 
 class AiSuggestionOut(_Strict):
@@ -126,6 +142,19 @@ class AiSuggestionOut(_Strict):
 class BeanSavedOut(_Strict):
     status: str
     bean_id: int
+
+
+class ExistingCoffeeOut(_Strict):
+    name: str
+    roaster: str
+    shots_count: int
+
+
+class CoffeeCreatedOut(BeanSavedOut):
+    """``POST /api/logs/manual``. ``existing`` is set when nothing was stored
+    because the coffee is already there; ``bean_id`` is then that coffee's."""
+
+    existing: ExistingCoffeeOut | None
 
 
 # --- Fit view (GET /api/fit, engine.serialize_fit) ---------------------------
@@ -402,8 +431,14 @@ class VersionOut(_Strict):
     engine_version: str
     # Whether the experimental AI card is switched on here.
     ai_suggestion: bool
+    # Whether the experimental sound timer is switched on here.
+    sound_timer: bool
     # So a signed-out page knows whether it can offer to sign in.
     auth_mode: str
+    # Whether problems can be reported from inside the app here.
+    bug_reports: bool
+    # Whom to write to when signing in does not work.
+    contact_email: str | None
 
 
 class WhoamiOut(_Strict):

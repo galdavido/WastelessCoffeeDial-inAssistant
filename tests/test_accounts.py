@@ -9,7 +9,8 @@ from typing import Any
 from unittest.mock import patch
 
 from _db import AccountsTestCase
-from core.auth_codes import TooManyCodes, issue_code, normalise_email, redeem_code
+from core.accounts import normalise_email
+from core.auth_codes import TooManyCodes, issue_code, redeem_code
 from core.mailer import MailError, Purpose
 from database.database import SessionLocal
 from test_api_flows import FlowTestCase
@@ -167,6 +168,12 @@ class TestLimits(CodeTestCase):
         self.assertEqual(len(self.mail), 1)
         self.assertEqual(self.redeem(challenge, code), self.email)
 
+    def test_a_used_code_does_not_make_the_next_device_wait(self) -> None:
+        for _ in range(5):
+            self.assertEqual(self.redeem(*self.issue()), self.email)
+        # But it still counts towards the hour.
+        self.assertGreater(self.refused(), 60)
+
     def test_two_taps_at_once_send_one_mail(self) -> None:
         def tap(_: int) -> bool:
             try:
@@ -254,6 +261,16 @@ class TestSignIn(AccountsTestCase):
         soon = browser.post("/api/auth/code", json=body)
         self.assertEqual(soon.status_code, 429)
         self.assertGreater(int(soon.headers["Retry-After"]), 0)
+        self.assertRegex(
+            soon.json()["detail"],
+            r"^We have just sent a code\. You can ask for another in \d+ s\.$",
+        )
+        with patch("core.auth_codes.PER_EMAIL_HOUR", 1):
+            later = browser.post("/api/auth/code", json=body)
+        self.assertRegex(
+            later.json()["detail"],
+            r"^Too many codes were asked for\. Try again in \d+ minutes\.$",
+        )
 
         for attempt in (
             {"challenge_id": challenge, "code": "nope"},
@@ -279,6 +296,50 @@ class TestSignIn(AccountsTestCase):
                 self.assertIsNone(self.ok(self.api.get("/api/whoami"))["email"])
         version = self.ok(self.browser().get("/api/version"))
         self.assertEqual(version["auth_mode"], "accounts")
+
+
+class TestInvitations(AccountsTestCase):
+    def invite(self, *emails: str) -> None:
+        # AccountsTestCase puts the setting back.
+        os.environ["WCDA_INVITED_EMAILS"] = ",".join(emails)
+
+    def test_an_invited_address_signs_in_however_it_is_written(self) -> None:
+        email = self.new_email()
+        self.invite("someone@example.com", f" {email.upper()} ")
+        browser = self.sign_in(f" {email.capitalize()}")
+        self.assertEqual(self.ok(browser.get("/api/whoami"))["email"], email)
+
+    def test_anyone_else_gets_the_same_answer_but_no_mail(self) -> None:
+        self.invite("someone@example.com")
+        email = self.new_email()
+        sent = self.ok(self.browser().post("/api/auth/code", json={"email": email}))
+        self.assertEqual(list(sent), ["challenge_id"])
+        self.assertEqual(self.mail, [])
+        self.assertEqual(self.sql("SELECT id FROM auth_challenges"), [])
+        body = {**sent, "code": "123456"}
+        wrong = self.browser().post("/api/auth/verify", json=body)
+        self.assertEqual(wrong.status_code, 400)
+
+    def test_off_the_list_is_signed_out_with_the_data_kept(self) -> None:
+        email = self.new_email()
+        browser = self.sign_in(email)
+        owner = self.ok(browser.get("/api/whoami"))["owner"]
+        self.invite("someone@example.com")
+        for path in ("/api/logs", "/api/whoami", "/api/account/export"):
+            self.assertEqual(browser.get(path).status_code, 401, path)
+        self.invite(email)
+        self.assertEqual(self.ok(browser.get("/api/whoami"))["owner"], owner)
+
+    def test_a_code_sent_before_leaving_the_list_opens_nothing(self) -> None:
+        email = self.new_email()
+        browser = self.browser()
+        sent = self.ok(browser.post("/api/auth/code", json={"email": email}))
+        self.invite("someone@example.com")
+        body = {**sent, "code": self.mail[-1][1]}
+        self.assertEqual(browser.post("/api/auth/verify", json=body).status_code, 400)
+        self.assertEqual(
+            self.sql("SELECT id FROM accounts WHERE email = :e", e=email), []
+        )
 
 
 class TestSessions(AccountsTestCase):
