@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import patch
 
@@ -53,6 +56,20 @@ class TestBagsThatCannotBeRead(FlowTestCase):
         refused = self.reading(self.read(origin="Brazil"))
         self.assertEqual(refused.status_code, 422)
         self.assertIn("name", refused.json()["detail"])
+
+    def test_a_name_the_model_calls_unknown_is_no_name(self) -> None:
+        self.make_setup()
+        refused = self.reading(self.read(roaster="unknown", name="Unknown"))
+        self.assertEqual(refused.status_code, 422, refused.text)
+
+    def test_names_in_another_alphabet_are_told_apart(self) -> None:
+        self.make_setup()
+        first = self.ok(self.reading(self.read(roaster="Roaster", name="Эфиопия")))
+        self.log_shot(first["coffee_data"])
+        other = self.ok(self.reading(self.read(roaster="Roaster", name="Колумбия")))
+        self.assertIsNone(other["library_match"])
+        again = self.ok(self.reading(self.read(roaster="Roaster", name="ЭФИОПИЯ")))
+        self.assertIsNotNone(again["library_match"])
 
     def test_two_bags_without_a_readable_name_stay_two_coffees(self) -> None:
         self.make_setup()
@@ -165,6 +182,41 @@ class TestASaveWhoseAnswerWasLost(FlowTestCase):
         self.log_shot(scan["coffee_data"], **shot)
         self.log_shot(scan["coffee_data"], **shot)
         self.assertEqual(self.shots(), 1)
+
+    def test_two_copies_at_the_same_moment_are_stored_once(self) -> None:
+        from core import shots
+
+        self.make_setup()
+        scan = self.scan()
+        find = shots._bean_for_shot  # pyright: ignore[reportPrivateUsage] -- slowed down
+
+        def slow(*args: Any) -> Any:
+            time.sleep(0.5)
+            return find(*args)
+
+        def save(_: int) -> None:
+            self.log_shot(
+                scan["coffee_data"], recommendation_id=scan["recommendation_id"]
+            )
+
+        with (
+            patch.object(shots, "_bean_for_shot", slow),
+            ThreadPoolExecutor(2) as phones,
+        ):
+            list(phones.map(save, range(2)))
+        self.assertEqual(self.shots(), 1)
+
+    def test_the_ai_is_not_asked_again_after_seeing_the_shot(self) -> None:
+        self.make_setup()
+        scan = self.scan()
+        shot = {"recommendation_id": scan["recommendation_id"]}
+        with (
+            patch.dict(os.environ, {"WCDA_AI_SUGGESTION": "1"}),
+            patch("core.routes.recipe.record_unseen_suggestion") as ask,
+        ):
+            self.log_shot(scan["coffee_data"], **shot)
+            self.log_shot(scan["coffee_data"], **shot)
+        self.assertEqual(ask.call_count, 1)
 
     def test_a_shot_that_came_out_otherwise_is_another_shot(self) -> None:
         self.make_setup()

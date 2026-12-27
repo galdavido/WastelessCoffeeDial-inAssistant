@@ -10,14 +10,26 @@ from database.models import Bean, DialInLog
 from .brewing import ROAST_FILL, roast_fill, value_of
 from .parsing import (
     as_non_empty_text,
+    is_latin,
     normalize_label,
     parse_roast_date,
     roast_level_ordinal,
 )
 
 
+def _label(value: str) -> str:
+    """For comparing names. ``normalize_label`` keeps only Latin letters, which
+    would make every name in another alphabet the same empty one."""
+    return normalize_label(value) if is_latin(value) else value.strip().casefold()
+
+
+def is_unnamed(value: Any) -> bool:
+    """No name to know a coffee by, or a model's word for that."""
+    return _label(as_non_empty_text(value)) in ("", "unknown")
+
+
 def _name_similarity(a: str, b: str) -> float:
-    return SequenceMatcher(None, normalize_label(a), normalize_label(b)).ratio()
+    return SequenceMatcher(None, _label(a), _label(b)).ratio()
 
 
 def find_existing_bean(
@@ -31,31 +43,28 @@ def find_existing_bean(
     if exact:
         return exact
 
-    roaster_norm = normalize_label(roaster)
-    name_norm = normalize_label(name)
-    origin_norm = normalize_label(origin)
-    process_norm = normalize_label(process)
+    roaster_norm = _label(roaster)
+    name_norm = _label(name)
+    origin_norm = _label(origin)
+    process_norm = _label(process)
 
     best_candidate, best_score = None, 0.0
     for candidate in db.query(Bean).filter(Bean.owner == owner).all():
-        if (
-            roaster_norm != "unknown"
-            and normalize_label(str(candidate.roaster)) != roaster_norm
-        ):
+        if roaster_norm != "unknown" and _label(str(candidate.roaster)) != roaster_norm:
             continue
         score = _name_similarity(name, str(candidate.name))
-        if normalize_label(str(candidate.name)) == name_norm:
+        if _label(str(candidate.name)) == name_norm:
             score = 1.0
         if (
             origin_norm != "unknown"
-            and normalize_label(str(candidate.origin)) not in ("unknown",)
-            and normalize_label(str(candidate.origin)) == origin_norm
+            and _label(str(candidate.origin)) not in ("unknown",)
+            and _label(str(candidate.origin)) == origin_norm
         ):
             score += 0.05
         if (
             process_norm != "unknown"
-            and normalize_label(str(candidate.process)) not in ("unknown",)
-            and normalize_label(str(candidate.process)) == process_norm
+            and _label(str(candidate.process)) not in ("unknown",)
+            and _label(str(candidate.process)) == process_norm
         ):
             score += 0.05
         if score > best_score:
@@ -71,7 +80,7 @@ def match_bean(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean | None:
     Without a name there is nothing to know it by: two bags whose names could
     not be read are not the same coffee.
     """
-    if normalize_label(as_non_empty_text(coffee_data.get("name"))) == "unknown":
+    if is_unnamed(coffee_data.get("name")):
         return None
     return find_existing_bean(
         db,
