@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=61" />
+  <link rel="stylesheet" href="/static/style.css?v=64" />
 </head>
 <body>
   <div id="app">
@@ -72,6 +72,8 @@
             </label>
             <input type="file" id="file-input" accept="image/*" capture="environment" class="file-input-hidden" />
           </div>
+          <!-- Accounts mode only -->
+          <p class="scan-notice" id="scan-notice" hidden>Google's AI reads the photo, and writes the explanations from your coffees and shots.</p>
 
           <div class="install-hint" id="install-hint" hidden>
             <strong>iPhone install tip:</strong> in Safari, tap Share then Add to Home Screen.
@@ -331,6 +333,15 @@
             </div>
           </div>
 
+          <!-- Shown only where the server takes reports. -->
+          <div class="settings-group" id="report-group" hidden>
+            <h2 class="settings-heading">Help</h2>
+            <div class="setting-card">
+              <p class="setting-card-note">Something wrong or confusing? Tell us.</p>
+              <button class="btn btn-sm btn-ghost btn-block" id="btn-report">Report a problem</button>
+            </div>
+          </div>
+
         </div>
       </section>
 
@@ -382,6 +393,7 @@
       <form id="signin-code-form" class="signin-form" hidden>
         <h2 class="signin-title">Check your mail</h2>
         <p class="dialog-hint">We sent a code to <strong id="signin-sent-to"></strong>. It works for 10 minutes.</p>
+        <p class="dialog-hint">Nothing came? Look in the spam folder. This app is by invitation, so if you have not been invited, ask whoever sent you the link.</p>
         <label class="field">
           <span class="field-label">Code</span>
           <input class="input input-code" id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" required />
@@ -393,6 +405,7 @@
           <button class="btn btn-sm btn-ghost" id="btn-signin-change" type="button">Change address</button>
         </div>
       </form>
+      <a class="signin-contact" id="signin-contact" hidden>Can't sign in?</a>
     </div>
   </div>
 
@@ -811,6 +824,34 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=61"></script>
+  <!-- Last, so that it opens above whatever dialog the problem is in. -->
+  <div class="dialog-overlay hidden" id="report-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Report a problem</h3>
+        <p class="dialog-sub" id="report-reply"></p>
+      </div>
+      <div class="dialog-body">
+        <label class="field">
+          <span class="field-label">What happened?</span>
+          <textarea class="input" id="report-text" rows="4" maxlength="4000" autocomplete="off" placeholder="What did you do, and what did you expect?"></textarea>
+        </label>
+        <div class="report-shots" id="report-shots"></div>
+        <button class="btn btn-sm btn-ghost btn-block" id="btn-report-add" type="button">Add screenshot</button>
+        <input type="file" id="report-files" accept="image/jpeg,image/png,image/webp" multiple hidden />
+        <details class="report-more" id="report-more">
+          <summary>What else is sent</summary>
+          <pre class="report-details" id="report-details"></pre>
+        </details>
+        <p class="form-error" id="report-error" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-report-send">Send</button>
+        <button class="btn btn-ghost" id="btn-report-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>

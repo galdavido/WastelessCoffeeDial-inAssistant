@@ -19,6 +19,7 @@ from database.models import Account, AuthChallenge, AuthSession, DialInLog, Uplo
 from .account_data import owned_models, purge_owner
 from .accounts import OWNER_PREFIX, owner_for
 from .auth import auth_mode
+from .bug_reports import delete_old_reports, mail_waiting_reports
 from .uploads import remove_released_photos
 
 logger = logging.getLogger("wcda.housekeeping")
@@ -56,6 +57,7 @@ def run_housekeeping() -> None:
             delete(AuthChallenge).where(AuthChallenge.created_at < now - KEEP_CODES)
         )
         db.execute(delete(AuthSession).where(AuthSession.expires_at <= now))
+        delete_old_reports(db)
         # Scanned, and no shot ever saved with it.
         in_use = select(DialInLog.id).where(DialInLog.image_path == Upload.image_name)
         db.execute(
@@ -67,6 +69,8 @@ def run_housekeeping() -> None:
         db.commit()
         _purge_leftovers(db)
         remove_released_photos(db)
+    # Last, so that a mail server that is down holds up nothing else.
+    mail_waiting_reports()
 
 
 def _sweep_quietly() -> None:

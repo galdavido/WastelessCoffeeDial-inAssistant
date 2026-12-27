@@ -11,8 +11,8 @@ Three modes, selected by ``WCDA_AUTH_MODE``:
   sent. The owner is that header, lower-cased; a request without it did not
   come through Serve and is rejected.
 
-* ``accounts`` -- for strangers: people sign in with a code sent to their
-  e-mail address. The owner is ``acct:<account id>``.
+* ``accounts`` -- people sign in with a code sent to their e-mail address, if
+  ``WCDA_INVITED_EMAILS`` has it. The owner is ``acct:<account id>``.
 
 Any other value stops startup. It must never fall back to ``single``, which on
 a public server would hand every visitor the same account.
@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from database.models import Account
 
-from .accounts import COOKIE, owner_for, session_account
+from .accounts import COOKIE, normalise_email, owner_for, session_account
 from .db_session import get_db
 
 logger = logging.getLogger("wcda.auth")
@@ -42,6 +42,7 @@ DEFAULT_OWNER = "owner"
 AUTH_MODES = frozenset({"single", "tailscale", "accounts"})
 _MIN_SECRET_CHARS = 32
 DEFAULT_MAIL_DAILY_CAP = 200
+DEFAULT_AI_DAILY_CAP = 300
 
 # Header set by `tailscale serve` from the authenticated tailnet identity.
 _IDENTITY_HEADER = "Tailscale-User-Login"
@@ -56,6 +57,28 @@ def auth_mode() -> str:
 def mail_daily_cap() -> int:
     """How many codes the whole server may send in a day."""
     return int(os.getenv("WCDA_MAIL_DAILY_CAP") or DEFAULT_MAIL_DAILY_CAP)
+
+
+def ai_daily_cap() -> int:
+    """How many times a day the whole server may ask the AI in accounts mode."""
+    return int(os.getenv("WCDA_AI_DAILY_CAP") or DEFAULT_AI_DAILY_CAP)
+
+
+def _invited() -> set[str] | None:
+    """Who may use accounts mode; None is anyone. ValueError if it is unclear."""
+    raw = os.getenv("WCDA_INVITED_EMAILS", "").strip()
+    if raw == "*":
+        return None
+    emails = {normalise_email(part) for part in raw.split(",") if part.strip()}
+    if not emails:
+        raise ValueError("nobody is invited")
+    return emails
+
+
+def is_invited(email: str) -> bool:
+    """Whether a normalised address may sign in, and stay signed in."""
+    invited = _invited()
+    return invited is None or email in invited
 
 
 def check_auth_config() -> None:
@@ -78,12 +101,23 @@ def check_auth_config() -> None:
         os.getenv("WCDA_SMTP_HOST") and os.getenv("WCDA_MAIL_FROM")
     ):
         raise RuntimeError("accounts mode needs WCDA_SMTP_HOST and WCDA_MAIL_FROM")
+    for name, read in (
+        ("WCDA_MAIL_DAILY_CAP", mail_daily_cap),
+        ("WCDA_AI_DAILY_CAP", ai_daily_cap),
+    ):
+        try:
+            cap = read()
+        except ValueError:
+            cap = 0
+        if cap < 1:
+            raise RuntimeError(f"{name} must be a whole number above 0")
     try:
-        cap = mail_daily_cap()
-    except ValueError:
-        cap = 0
-    if cap < 1:
-        raise RuntimeError("WCDA_MAIL_DAILY_CAP must be a whole number above 0")
+        _invited()
+    except ValueError as exc:
+        raise RuntimeError(
+            "accounts mode needs WCDA_INVITED_EMAILS: addresses with commas "
+            "between them, or * to let anyone in"
+        ) from exc
 
 
 def single_user_owner() -> str:
@@ -97,10 +131,16 @@ def accounts_only() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
+def invited_account(db: Session, token: str) -> Account | None:
+    """Whose session this is, while they are still invited."""
+    account = session_account(db, token)
+    return account if account and is_invited(account.email) else None
+
+
 def current_account(request: Request, db: Session = Depends(get_db)) -> Account:
     """FastAPI dependency: the signed-in account. Accounts mode only."""
     token = request.cookies.get(COOKIE)
-    account = session_account(db, token) if token else None
+    account = invited_account(db, token) if token else None
     if account is None:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
     # Tabs share the cookie, so a page can outlive the sign-in it came from.
