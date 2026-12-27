@@ -125,7 +125,7 @@ class TestTheRoute(FlowTestCase):
         self.assertTrue(self.ok(self.api.get("/api/version"))["ai_suggestion"])
 
     def test_the_model_sees_gear_coffee_and_similar_roasts_only(self) -> None:
-        self.make_setup()
+        gear = self.make_setup()
         light = self._coffee("Kochere", "Light", "20")
         self._coffee("Sidamo", "Medium-Light", "22")
         self._coffee("Santos", "Dark", "30")
@@ -142,8 +142,10 @@ class TestTheRoute(FlowTestCase):
         self.assertEqual(similar[0]["shots"][0]["grinder"], "Test Hand grinder")
         self.assertEqual(body["similar_coffees"], 1)
 
-        # On a new setup with another grinder the same coffees still count.
-        self.make_setup()
+        # On another grinder the same coffees still count.
+        other = {"type": "grinder", "brand": "Test", "model": "Other grinder"}
+        added = self.ok(self.api.post("/api/equipment/library", json=other))
+        self.choose(added["equipment"], gear["machine"])
         self.ok(self.api.post("/api/ai-suggestion", json={"bean_id": light}))
         self.assertEqual(self.facts["shots_of_this_coffee"], [])
         self.assertEqual([c["name"] for c in self.facts["similar_coffees"]], ["Sidamo"])

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from core.parsing import normalize_label
 
-from .web_lookup import is_roasters_own, roaster_phrase
+from .web_lookup import roaster_phrase
 from .web_tools import (
     EnginesRefused,
     LookupUnavailable,
@@ -65,26 +65,42 @@ _DIAL = re.compile(
 )
 _DIAL_TOPIC = re.compile(r"\b(?:dial|settings?|range|clicks?|steps?)\b")
 # Turns of a dial are not clicks of it, and a brew style has its own small range.
+_PER_TURN = re.compile(r"rotation|revolution|\brevs?\b|\bturns?\b|\bper\b")
 _NOT_DIAL = re.compile(
-    r"rotation|\bturns?\b|micron|μm|\bmm\b|°|\bgrams?\b|\bbar\b|espresso|filter"
+    r"rotation|revolution|\brevs?\b|\bturns?\b|micron|μm|\bmm\b|°|\bgrams?\b|\bbar\b|espresso|filter"
     r"|pour|french|moka|aeropress|drip|turkish"
 )
 
 _MICRONS = re.compile(rf"(?<![\d.,]){_NUMBER}[ -]?(?:μm|um|microns?)\b")
 _CLICK_TOPIC = re.compile(r"\b(?:clicks?|steps?|notch(?:es)?|increments?)\b")
-_CLICK_COUNT = re.compile(r"\b(\d+) (?:clicks|steps|notches)\b")
+# More or less than one click: "20 microns per 2 clicks", "per half step".
+_CLICK_COUNT = re.compile(
+    r"\b(\d+|two|three|four|five|six|eight|ten|twelve|few|several|couple of|both)"
+    r" (?:\w+ )?(?:clicks|steps|notches|increments)\b"
+    r"|\b(half|quarter|second|third|other) (?:an? )?(?:click|step|notch|increment)"
+)
+_PER_CLICK = re.compile(
+    r"(?:μm|um|microns?) ?(?:per|each|every|a|/) ?(?:single )?"
+    r"(?:click|step|notch|increment)\b"
+)
 _RANGE_BEFORE_MICRONS = re.compile(rf"\d{_TO}{_NUMBER}[ -]?(?:μm|um|microns?)\b")
 
 _GRAMS = re.compile(rf"(?<![\d.,]){_NUMBER} ?(?:g|gr|grams?)\b")
-_BASKET_TOPIC = re.compile(r"\b(?:baskets?|portafilter)\b")
-_NOT_BASKET = re.compile(r"\b(?:cup|yield|beverage|out|water|milk|single)\b")
+_BASKET_TOPIC = re.compile(r"\bbaskets?\b")
+_NOT_BASKET = re.compile(
+    r"\b(?:cup|yield|beverage|out|water|milk|single|grind|ground|dose)\b"
+)
 
 _CELSIUS = r" ?(?:°|º|degrees)? ?c(?:elsius)?\b"
 _DEGREES = re.compile(rf"(?<![\d.,]){_NUMBER}(?:{_CELSIUS})?°?{_TO}{_NUMBER}{_CELSIUS}")
 _HEAT_TOPIC = re.compile(r"\b(?:brew\w*|extraction|temperatures?)\b")
 _NOT_BREW_HEAT = re.compile(r"\b(?:milk|steam\w*|cups?|tank)\b")
 _SETTABLE = re.compile(r"\b(?:adjust|select|choos|program|variable|customi[sz])")
-_NEGATED = re.compile(r"\b(?:not|no|non|cannot|without|fixed)\b|n't\b")
+_NEGATED = re.compile(
+    r"\b(?:not|no|non|never|cannot|without|fixed|lack(?:s|ing)?|missing|unlike"
+    r"|unavailable|optional)\b|n't\b"
+)
+_SENTENCE_END = re.compile(r"[.!?;|] ")
 
 
 def _plain(text: str) -> str:
@@ -103,13 +119,19 @@ def _only(values: Iterable[float], low: float, high: float) -> float | None:
     return value if value is not None and low <= value <= high else None
 
 
-def _values_here(quote: str, lead: str, around: str) -> dict[Spec, Value]:
+def _values_here(quote: str, lead: str, around: str, after: str) -> dict[Spec, Value]:
     """What a quote states where it stands: ``lead`` is it with the words just
-    before it, ``around`` with those on both sides."""
+    before it, ``around`` with those on both sides, and ``after`` is what follows
+    it in the same sentence."""
     values: dict[Spec, Value] = {}
 
     dial = _DIAL.findall(quote)
-    if len(dial) == 1 and _DIAL_TOPIC.search(around) and not _NOT_DIAL.search(lead):
+    if (
+        len(dial) == 1
+        and _DIAL_TOPIC.search(around)
+        and not _NOT_DIAL.search(lead)
+        and not _PER_TURN.search(quote + after)
+    ):
         low, high = (float(end) for end in dial[0])
         if 10 <= high <= 1000:
             values["grind_min_clicks"] = low
@@ -120,7 +142,10 @@ def _values_here(quote: str, lead: str, around: str) -> dict[Spec, Value]:
         microns is not None
         and _CLICK_TOPIC.search(around)
         and not _RANGE_BEFORE_MICRONS.search(quote)
-        and all(count == "1" for count in _CLICK_COUNT.findall(lead))
+        and (
+            _PER_CLICK.search(quote + after)
+            or all(count == "1" for count, _ in _CLICK_COUNT.findall(lead + after))
+        )
     ):
         values["grind_um_per_click"] = microns
 
@@ -147,7 +172,7 @@ def _values_here(quote: str, lead: str, around: str) -> dict[Spec, Value]:
         if (
             _SETTABLE.search(quote)
             and "temperature" in quote
-            and not _NEGATED.search(lead)
+            and not _NEGATED.search(lead + after)
         ):
             values["temp_controllable"] = True
     return values
@@ -166,11 +191,13 @@ def values_in(quote: str, page_text: str) -> dict[Spec, Value]:
     for hit in re.finditer(rf"(?<!\w){re.escape(needle)}(?!\w)", text):
         start, end = hit.span()
         lead = text[max(0, start - _LEAD_CHARS) : end]
-        around = text[max(0, start - _CONTEXT_CHARS) : end + _CONTEXT_CHARS]
+        after = _SENTENCE_END.split(text[end : end + _CONTEXT_CHARS] + " ", 1)[0]
+        before = _SENTENCE_END.split(text[max(0, start - _CONTEXT_CHARS) : start])[-1]
+        around = before + needle + after
         # What follows the number can still change its unit: "0 to 24 turns".
         if needle[-1].isdigit():
             lead = text[max(0, start - _LEAD_CHARS) : end + 12]
-        stated.append(_values_here(needle, lead, around))
+        stated.append(_values_here(needle, lead, around, after))
     return _agreed(stated)
 
 
@@ -253,13 +280,25 @@ _QUESTIONS: dict[Kind, dict[str, str]] = {
 }
 
 
+def product_key(name: str) -> str:
+    """A name without case, accents and spacing. The K+ is not the K."""
+    return normalize_label(name.replace("+", " plus "))
+
+
+def _is_makers_own(url: str, brand: str) -> bool:
+    """The maker's name exactly: "baratzaparts.com" is a shop, and what counts as
+    the maker's word is taken without a second opinion."""
+    label = site_of(url).split(".")[0].replace("-", "")
+    return label == normalize_label(brand).replace(" ", "")
+
+
 def _excerpt(kind: Kind, page: Page, brand: str, model: str) -> str | None:
     """The lines worth reading, or None when the page is not about this model."""
-    wanted = set(normalize_label(model).split())
-    heading = normalize_label(f"{page.title} {urlsplit(page.url).path}").split()
+    wanted = set(product_key(model).split())
+    heading = product_key(f"{page.title} {urlsplit(page.url).path}").split()
     if not wanted or not wanted <= set(heading):
         return None
-    if not is_roasters_own(page.url, brand):
+    if not _is_makers_own(page.url, brand):
         everything = normalize_label(f"{page.title} {page.text}")
         if roaster_phrase(brand) not in everything:
             return None
@@ -318,7 +357,7 @@ def _candidates(kind: Kind, brand: str, model: str) -> list[str]:
             refused += 1
     if refused == len(_QUERIES[kind]):
         raise EnginesRefused("every search engine refused to answer")
-    ordered = sorted(dict.fromkeys(urls), key=lambda u: not is_roasters_own(u, brand))
+    ordered = sorted(dict.fromkeys(urls), key=lambda u: not _is_makers_own(u, brand))
     return ordered[:MAX_PAGES]
 
 
@@ -341,5 +380,5 @@ def look_up_gear(kind: Kind, brand: str, model: str) -> dict[Spec, SpecAnswer]:
         # side that are not.
         values = _agreed(values_in(quote, page.text) for quote in quotes)
         logger.info("%s states %s", url, values or "nothing usable")
-        findings.append(SpecFinding(url, is_roasters_own(url, brand), values))
+        findings.append(SpecFinding(url, _is_makers_own(url, brand), values))
     return believe(findings)

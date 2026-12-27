@@ -18,7 +18,7 @@ from typing import Any, cast
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from ai.gear_specs import Kind, look_up_gear
+from ai.gear_specs import Kind, look_up_gear, product_key
 from ai.web_tools import (
     LookupUnavailable,
     lookup_configured,
@@ -28,8 +28,6 @@ from ai.web_tools import (
 )
 from database.database import SessionLocal
 from database.models import GearLookup
-
-from .parsing import normalize_label
 
 logger = logging.getLogger("wcda.lookup")
 
@@ -43,6 +41,9 @@ _DAY = timedelta(days=1)
 _RETRY_EMPTY_AFTER = _DAY
 _RETRY_FAILED_AFTER = timedelta(hours=1)
 _IDLE_S = 30
+# How often a search may be started before it is given up: one that takes the app
+# down with it must not do so at every start.
+MAX_ATTEMPTS = 2
 
 _wake = threading.Event()
 
@@ -73,8 +74,8 @@ def request_lookup(
     now = datetime.now(UTC)
     keys = {
         "kind": kind,
-        "brand_key": normalize_label(brand),
-        "model_key": normalize_label(model),
+        "brand_key": product_key(brand),
+        "model_key": product_key(model),
     }
     row = db.scalars(select(GearLookup).filter_by(**keys)).first()
     if row is not None and not _worth_repeating(row, now):
@@ -95,7 +96,7 @@ def request_lookup(
         row = GearLookup(**keys)
         db.add(row)
     row.owner, row.brand, row.model = owner, brand, model
-    row.status, row.result = "queued", None
+    row.status, row.result, row.attempts = "queued", None, 0
     row.created_at, row.finished_at = now, None
     db.commit()
     _wake.set()
@@ -138,6 +139,7 @@ def run_next() -> bool:
             return False
         row_id, kind, brand, model = row.id, row.kind, row.brand, row.model
         row.status = "running"
+        row.attempts += 1
         db.commit()
 
     # No transaction is open meanwhile: this takes minutes.
@@ -162,6 +164,22 @@ def run_next() -> bool:
     return True
 
 
+def requeue_unfinished() -> None:
+    """Take up what was left running, by a stopped process or a lost database.
+
+    Only for the one thread that runs searches, while it runs none.
+    """
+    left = update(GearLookup).where(GearLookup.status == "running")
+    with SessionLocal() as db:
+        db.execute(
+            left.where(GearLookup.attempts >= MAX_ATTEMPTS).values(
+                status="failed", finished_at=datetime.now(UTC)
+            )
+        )
+        db.execute(left.values(status="queued"))
+        db.commit()
+
+
 def _waiting() -> bool:
     with SessionLocal() as db:
         queued = select(GearLookup.id).where(GearLookup.status == "queued").limit(1)
@@ -169,6 +187,7 @@ def _waiting() -> bool:
 
 
 def _work_off(stop: threading.Event) -> None:
+    requeue_unfinished()
     if not _waiting():
         return
     with model_lock:
@@ -183,14 +202,6 @@ def start_gear_lookups() -> threading.Event | None:
     """Work the queue off in a daemon thread; set the returned event to stop."""
     if not gear_lookup_enabled():
         return None
-    with SessionLocal() as db:
-        # Left by a process that stopped in the middle of it.
-        db.execute(
-            update(GearLookup)
-            .where(GearLookup.status == "running")
-            .values(status="queued")
-        )
-        db.commit()
     stop = threading.Event()
 
     def loop() -> None:

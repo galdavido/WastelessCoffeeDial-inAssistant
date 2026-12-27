@@ -687,6 +687,29 @@ class TestGear(FlowTestCase):
         self.assertEqual(chosen["grinder"]["model"], "Hand grinder")
         self.assertTrue(chosen["grinder"]["editable"])
 
+    def test_a_value_can_be_taken_back(self) -> None:
+        url = "/api/equipment/library"
+        entry = {"type": "grinder", "brand": "Test", "model": "Undo"}
+        known = {**entry, "grind_max_clicks": 40, "grind_um_per_click": 8}
+        item = self.ok(self.api.post(url, json=known))["equipment"]
+        body = {**entry, "grind_max_clicks": None}
+        saved = self.ok(self.api.put(f"{url}/{item['id']}", json=body))["equipment"]
+        self.assertIsNone(saved["grind_max_clicks"])
+        self.assertEqual(saved["grind_um_per_click"], 8, "left out means unchanged")
+
+    def test_adding_the_same_thing_twice_is_one_entry(self) -> None:
+        first = self._add("grinder", "Mine")
+        self.assertEqual(self._add("grinder", " mine ")["id"], first["id"])
+        self.assertNotEqual(self._add("grinder", "Mine+")["id"], first["id"])
+        self.assertNotEqual(self._add("espresso_machine", "Mine")["id"], first["id"])
+        stranger = self.another_user()
+        self.assertNotEqual(self._add("grinder", "Mine", stranger)["id"], first["id"])
+
+    def test_saving_twice_at_once_makes_one_entry(self) -> None:
+        with ThreadPoolExecutor(4) as pool:
+            added = list(pool.map(self._add, ["grinder"] * 4, ["Tapped"] * 4))
+        self.assertEqual(len({item["id"] for item in added}), 1)
+
     def test_switching_back_brings_the_history_back(self) -> None:
         first = self.make_setup()
         self.log_shot(self.scan()["coffee_data"])

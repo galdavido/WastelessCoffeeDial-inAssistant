@@ -35,6 +35,7 @@ let aiRequest = 0;
    until the user has chosen. gearDraft holds the ids picked in the meantime:
    the server takes the two together. */
 let currentGear = { grinder: null, machine: null };
+let gearLoaded = false;   // "none chosen" and "could not ask" look the same otherwise
 let gearDraft = { grinder: null, machine: null };
 /* Navigation */
 let currentTab = 'tab-home';
@@ -748,7 +749,10 @@ on('btn-add-grinder', 'click', () => openEquipmentForm('grinder'));
 on('btn-add-machine', 'click', () => openEquipmentForm('espresso_machine'));
 on('btn-gear-add-grinder', 'click', () => openEquipmentForm('grinder'));
 on('btn-gear-add-machine', 'click', () => openEquipmentForm('espresso_machine'));
-on('gear-chip', 'click', () => openGearDialog());
+on('gear-chip', 'click', async () => {
+  if (!gearLoaded) await loadGear();
+  if (gearLoaded) openGearDialog();
+});
 on('btn-gear-done', 'click', () => finishGearDialog());
 on('btn-fit-view', 'click', () => openFitView());
 on('btn-close-fit', 'click', () => closeDialog('fit-dialog'));
@@ -2563,6 +2567,7 @@ async function loadGear() {
     if (!libraryRes.ok) throw new Error(getApiErrorMessage(library, 'Could not load your gear'));
 
     currentGear = gear;
+    gearLoaded = true;
     cachedEquipmentLibrary = library;
     renderGear();
     if (!gearChosen()) openGearDialog();
@@ -2633,7 +2638,15 @@ async function finishGearDialog() {
   }
 }
 
+/* Each save names both, so a second pick has to wait for the first. */
+function lockGearLists(locked) {
+  ['gear', 'settings'].forEach((place) => {
+    GEAR_SLOTS.forEach((slot) => { $(`${place}-${slot}`).disabled = locked; });
+  });
+}
+
 async function saveGear(grinderId, machineId) {
+  lockGearLists(true);
   try {
     const res = await apiFetch('/api/gear', {
       method: 'PUT',
@@ -2645,6 +2658,7 @@ async function saveGear(grinderId, machineId) {
 
     currentGear = data;
     renderGear();
+    lockGearLists(false);
 
     // The recipe on screen belongs to the gear it was computed for. Leaving it
     // there after a switch would show one grinder's numbers under another.
@@ -2657,6 +2671,7 @@ async function saveGear(grinderId, machineId) {
     showToast(`Now on ${gearLabel()}`);
     return true;
   } catch (err) {
+    lockGearLists(false);
     renderGear();  // the lists go back to what is really chosen
     showToast('❌ ' + (err.message || 'Could not save your gear'));
     return false;
@@ -2856,21 +2871,34 @@ async function saveEquipmentFromForm() {
     temp_controllable: $('equipment-form-temp-controllable').checked,
   };
 
-  // Only send what was actually filled in. A blank stays unknown rather than
-  // being sent as a zero the engine would treat as a real limit.
+  // A blank is unknown, never a zero the engine would treat as a real limit. On
+  // an entry that exists it is sent, to take back what was there.
   Object.entries(CAP_FIELDS).forEach(([key, id]) => {
-    const raw = $(id).value;
-    if (raw === '' || raw === null) return;
+    const raw = $(id).value.trim();
+    if (raw === '') {
+      if (equipmentEditingId) payload[key] = null;
+      return;
+    }
     const numeric = key !== 'finer_direction' && key !== 'burr_type'
       && key !== 'spec_source';
-    payload[key] = numeric ? parseDecimal(raw) : raw.trim();
+    payload[key] = numeric ? parseDecimal(raw) : raw;
   });
 
   if (!payload.brand || !payload.model) {
     showToast('Enter the maker and the model');
     return;
   }
+  // NaN would travel as null, and quietly blank the field.
+  const wrong = Object.keys(payload).find((key) => Number.isNaN(payload[key]));
+  if (wrong) {
+    showToast(`"${$(CAP_FIELDS[wrong]).value}" is not a number`);
+    $(CAP_FIELDS[wrong]).focus();
+    return;
+  }
 
+  const button = $('btn-save-equipment');
+  if (button.disabled) return;
+  button.disabled = true;
   try {
     const url = equipmentEditingId
       ? `/api/equipment/library/${equipmentEditingId}`
@@ -2892,6 +2920,8 @@ async function saveEquipmentFromForm() {
     else showToast('Saved');
   } catch (err) {
     showToast('❌ ' + (err.message || 'Could not save equipment'));
+  } finally {
+    button.disabled = false;
   }
 }
 

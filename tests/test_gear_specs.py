@@ -62,6 +62,21 @@ QUOTES: list[tuple[str, dict[Spec, Value]]] = [
     ("you can adjust the brew temperature", {"temp_controllable": True}),
     ("you can't adjust the brew temperature", NOTHING),
     ("PID temperature control", NOTHING),
+    ("Dial range: 0-40 clicks per rotation", NOTHING),
+    ("settings 0-40 per revolution", NOTHING),
+    ("each full turn has settings 0-40", NOTHING),
+    ("20 microns per 2 clicks", NOTHING),
+    ("every two clicks move 20 microns", NOTHING),
+    ("4 microns per half click", NOTHING),
+    (
+        "8 microns per click 90 clicks per rotation",
+        {"grind_um_per_click": 8},
+    ),
+    ("58 mm portafilter. grind 18 g of coffee", NOTHING),
+    ("58 mm portafilter, 18 g of coffee", NOTHING),
+    ("double basket included. Grind 18 g", NOTHING),
+    ("adjustable brew temperature is not available", NOTHING),
+    ("it lacks an adjustable brew temperature", NOTHING),
 ]
 
 
@@ -81,6 +96,28 @@ class TestReadingAQuote(unittest.TestCase):
         self.assertEqual(values_in("8 microns", page), {"grind_um_per_click": 8})
         self.assertEqual(
             values_in("0 to 12", "Settings for espresso: 0 to 12 on the dial"), NOTHING
+        )
+
+    def test_what_follows_a_quote_can_change_it(self) -> None:
+        """The model quotes the good half of a sentence as readily as all of it."""
+        for quote, page in (
+            ("Dial range: 0-40 clicks", "Dial range: 0-40 clicks per rotation"),
+            ("settings 0-40", "settings 0-40 per revolution"),
+            ("20 microns", "steps: 20 microns per 2 clicks"),
+            ("18 g", "Comes with a basket. 18 g of coffee"),
+            (
+                "adjustable brew temperature",
+                "adjustable brew temperature is not available",
+            ),
+        ):
+            with self.subTest(page=page):
+                self.assertEqual(values_in(quote, page), NOTHING)
+
+    def test_the_next_sentence_does_not_count(self) -> None:
+        page = "Settings run from 0 to 40. One rotation is 20 clicks."
+        self.assertEqual(
+            values_in("Settings run from 0 to 40", page),
+            {"grind_min_clicks": 0, "grind_max_clicks": 40},
         )
 
 
@@ -180,6 +217,20 @@ class TestLookingUp(unittest.TestCase):
             "Encore ESP",
         )
         self.assertEqual(found, {})
+
+    def test_a_plus_is_another_model(self) -> None:
+        page = Page("https://shop.com/k", "Baratza K", "conical burrs")
+        plus = Page("https://shop.com/k", "Baratza K+", "conical burrs")
+        reading = {"burrs": "conical burrs"}
+        self.assertEqual(self._look_up(page, reading, "K+"), {})
+        self.assertIn("burr_type", self._look_up(plus, reading, "K+"))
+
+    def test_only_the_makers_own_site_speaks_for_the_maker(self) -> None:
+        for site, single in (("baratzaparts.com", True), ("www.baratza.com", False)):
+            with self.subTest(site=site):
+                page = Page(f"https://{site}/x", "Baratza Encore", "conical burrs")
+                found = self._look_up(page, {"burrs": "conical burrs"}, "Encore")
+                self.assertEqual(found["burr_type"].single_source, single)
 
     def test_the_prompt_offers_no_value_to_repeat(self) -> None:
         """Asked about a page that did not say, the model gave the prompt's own

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import ColumnElement, or_
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from database.models import BrewSetup, DialInLog, Equipment, GearLookup, Recommendation
@@ -27,7 +27,7 @@ from ..gear_lookup import (
     request_lookup,
     serialize_lookup,
 )
-from ..parsing import as_non_empty_text, normalize_label
+from ..parsing import as_non_empty_text, is_latin, normalize_label
 from ..setups import (
     choose_gear,
     get_active_setup,
@@ -65,16 +65,30 @@ _CAPABILITY_FIELDS = (
 def _apply_equipment_fields(item: Equipment, body: EquipmentInput) -> None:
     """Copy the form onto the row.
 
-    Capability values are copied only when sent, so a partially-filled form
-    does not blank out values that were already known.
+    Capability values are copied only when sent: one left out stays as it was, a
+    null takes it back.
     """
     item.type = body.type
     item.brand = as_non_empty_text(body.brand)
     item.model = as_non_empty_text(body.model)
     for field_name in _CAPABILITY_FIELDS:
-        value = getattr(body, field_name)
-        if value is not None:
-            setattr(item, field_name, value)
+        if field_name in body.model_fields_set:
+            setattr(item, field_name, getattr(body, field_name))
+
+
+def _same_entry(db: Session, body: EquipmentInput, owner: str) -> Equipment | None:
+    """The user's own entry of this name. "Save" tapped twice must not list a
+    grinder twice: whichever they pick later would have half the history."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(owner))))
+
+    def name(brand: str | None, model: str | None) -> list[str]:
+        return f"{brand} {model}".casefold().split()
+
+    mine = db.query(Equipment).filter(
+        Equipment.owner == owner, Equipment.type == body.type
+    )
+    wanted = name(body.brand, body.model)
+    return next((e for e in mine if name(e.brand, e.model) == wanted), None)
 
 
 def _editable_equipment(db: Session, equipment_id: int, owner: str) -> Equipment:
@@ -213,6 +227,10 @@ def look_up(
         raise HTTPException(status_code=404, detail="Not Found")
     if not normalize_label(body.brand) or not normalize_label(body.model):
         raise HTTPException(status_code=400, detail="Enter the maker and the model.")
+    if not is_latin(body.brand + body.model):
+        raise HTTPException(
+            status_code=400, detail="Write the maker and the model in Latin letters."
+        )
     try:
         row = request_lookup(db, owner, body.type, body.brand, body.model)
     except LookupRefused as exc:
@@ -265,7 +283,7 @@ def create_equipment(
     owner: str = Depends(get_owner),
 ) -> dict[str, Any]:
     try:
-        item = Equipment(owner=owner)
+        item = _same_entry(db, body, owner) or Equipment(owner=owner)
         _apply_equipment_fields(item, body)
         db.add(item)
         db.commit()

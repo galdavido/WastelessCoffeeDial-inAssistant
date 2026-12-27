@@ -14,7 +14,13 @@ from _db import AccountsTestCase, DatabaseTestCase
 from ai.gear_specs import SpecAnswer
 from ai.web_tools import LookupUnavailable
 from core import gear_lookup
-from core.gear_lookup import DAILY_LIMIT, QUEUE_LIMIT, run_next, start_gear_lookups
+from core.gear_lookup import (
+    DAILY_LIMIT,
+    QUEUE_LIMIT,
+    requeue_unfinished,
+    run_next,
+    start_gear_lookups,
+)
 from database.database import SessionLocal
 
 _FOUND = {
@@ -105,6 +111,9 @@ class TestTheQueue(GearLookupTestCase):
         again = self.ok(self.ask(" mignon  specialità", "EUREKA"))
         self.assertEqual(first["id"], again["id"])
 
+    def test_a_plus_makes_it_another_search(self) -> None:
+        self.assertNotEqual(self.ok(self.ask("K"))["id"], self.ok(self.ask("K+"))["id"])
+
     def test_a_result_is_there_at_once_for_the_next_person(self) -> None:
         self.ok(self.ask())
         run_next()
@@ -174,6 +183,43 @@ class TestTheQueue(GearLookupTestCase):
         finally:
             stop.set()
 
+    def test_a_search_that_keeps_stopping_the_app_is_given_up(self) -> None:
+        asked = self.ok(self.ask())
+        for _ in range(gear_lookup.MAX_ATTEMPTS):
+            self.search.side_effect = KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                run_next()
+            requeue_unfinished()
+        self.assertFalse(run_next(), "not a third time")
+        url = f"/api/gear/lookup/{asked['id']}"
+        self.assertEqual(self.ok(self.api.get(url))["status"], "failed")
+
+        self.search.side_effect = None
+        self.sql("UPDATE gear_lookups SET finished_at = now() - interval '2 hours'")
+        self.assertEqual(self.ok(self.ask())["status"], "queued")
+        self.assertTrue(run_next(), "asked again, it starts from the beginning")
+        self.assertEqual(self.ok(self.api.get(url))["status"], "done")
+
+    def test_a_search_left_running_is_taken_up_without_a_restart(self) -> None:
+        with patch.object(gear_lookup, "_IDLE_S", 0.1):
+            stop = start_gear_lookups()
+            assert stop is not None
+            try:
+                time.sleep(0.3)
+                # What a database outage at the wrong moment leaves behind.
+                self.sql(
+                    "INSERT INTO gear_lookups (kind, brand_key, model_key, brand,"
+                    " model, status, attempts, created_at) VALUES ('grinder', 'a',"
+                    " 'b', 'A', 'B', 'running', 1, now())"
+                )
+                for _ in range(50):
+                    if self.rows("SELECT status FROM gear_lookups") == [("done",)]:
+                        break
+                    time.sleep(0.1)
+            finally:
+                stop.set()
+        self.assertEqual(self.rows("SELECT status FROM gear_lookups"), [("done",)])
+
     def test_a_dead_model_fails_the_search_and_frees_the_queue(self) -> None:
         with patch.object(
             gear_lookup, "prepare_model", side_effect=LookupUnavailable("down")
@@ -197,6 +243,9 @@ class TestAsking(GearLookupTestCase):
         self.assertEqual(self.ask("x" * 81).status_code, 422)
         self.assertEqual(self.ask("").status_code, 422)
         self.assertEqual(self.ask("!!!").status_code, 400)
+        # Its letters would be dropped, and the search be for "K".
+        self.assertEqual(self.ask("Кофе K").status_code, 400)
+        self.ok(self.ask("Specialità"))
 
     def test_an_unknown_search_is_a_404(self) -> None:
         self.assertEqual(self.api.get("/api/gear/lookup/999999999").status_code, 404)

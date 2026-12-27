@@ -13,7 +13,6 @@ import ipaddress
 import json
 import logging
 import os
-import re
 import socket
 import threading
 import time
@@ -30,6 +29,8 @@ logger = logging.getLogger("wcda.lookup")
 DEFAULT_MODEL = "qwen3:4b"
 MAX_PAGE_BYTES = 2_000_000
 PAGE_TIMEOUT_S = 12
+# The one above starts again with every byte that arrives.
+PAGE_TOTAL_S = 40
 MODEL_TIMEOUT_S = 180
 # The first run downloads the model, 2.5 GB.
 PULL_TIMEOUT_S = 3600
@@ -107,8 +108,10 @@ class _TextParser(HTMLParser):
 def parse_page(url: str, markup: str) -> Page:
     parser = _TextParser()
     parser.feed(markup)
-    text = re.sub(r"[ \t\xa0]+", " ", "".join(parser.parts))
-    return Page(url, "".join(parser.title), re.sub(r"\s*\n\s*", "\n", text).strip())
+    # No regular expression over the whole text: one that backtracks takes hours
+    # on a page made for it, and no other thread runs meanwhile.
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).split("\n"))
+    return Page(url, "".join(parser.title), "\n".join(filter(None, lines)))
 
 
 def require_public(url: str) -> None:
@@ -136,7 +139,26 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_page(url: str) -> Page | None:
-    """The page, or None when it cannot be read. One bad page is not an error."""
+    """The page, or None when it cannot be read. One bad page is not an error.
+
+    Read in a thread that is left behind when the time is up: a site can hold a
+    connection open for as long as it likes, and every search waits for this one.
+    """
+    read: list[Page | None] = []
+    deadline = time.monotonic() + PAGE_TOTAL_S
+    reader = threading.Thread(
+        target=lambda: read.append(_read_page(url, deadline)), daemon=True
+    )
+    reader.start()
+    # A second more, so that a slow body is dropped by the thread itself.
+    reader.join(PAGE_TOTAL_S + 1)
+    if not read:
+        logger.info("skipped %s: too slow", url)
+        return None
+    return read[0]
+
+
+def _read_page(url: str, deadline: float) -> Page | None:
     try:
         require_public(url)
         opener = urllib.request.build_opener(_PublicRedirects())
@@ -145,7 +167,11 @@ def fetch_page(url: str) -> Page | None:
             if "html" not in response.headers.get("Content-Type", ""):
                 return None
             charset = response.headers.get_content_charset() or "utf-8"
-            body = response.read(MAX_PAGE_BYTES)
+            body = b""
+            while len(body) < MAX_PAGE_BYTES and (more := response.read1(65536)):
+                body += more
+                if time.monotonic() > deadline:
+                    raise TimeoutError("too slow")
         return parse_page(url, body.decode(charset, "ignore"))
     except Exception as exc:
         logger.info("skipped %s: %s", url, exc)

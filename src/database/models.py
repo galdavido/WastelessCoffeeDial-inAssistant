@@ -233,6 +233,8 @@ class GearLookup(Base):
     brand: Mapped[str] = mapped_column(String)
     model: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(String)  # queued, running, done, failed
+    # Times it was started since it was last asked for.
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
     # {field: {value, source_url, single_source}}
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
