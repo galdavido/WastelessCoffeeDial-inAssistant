@@ -755,6 +755,50 @@ Tasted right but unrated counts as `unrated_right_score = 4`.
 The first two are labelled on the recipe, and the guardrails apply to all. Memory is per
 coffee and per setup; it does not know a new bag of the same coffee from the old.
 
+### 5.13 Taste is a noisy measurement too {#taste-noise}
+
+What someone ate or drank before changes what they taste, and nobody compares
+reliably with a cup from memory. So one tasting is treated like one shot time: a
+reading with noise, pooled with the other tastings of the same recipe
+(`core/taste.py`).
+
+**One recipe** is the same coffee, click and dose, prepared the same way, with
+ratios within 0.1 and temperatures within 0.5 C. The last two are tighter than
+the grind fit needs, because the taste levers move 0.2-0.3 and 1 C, and
+tastings from before such a step must not count against the new recipe.
+
+**Two scales.** The taste score runs from -2 (very sour) to +2 (very bitter).
+Drying adds one toward bitter, except beside sour, where it is a channeling sign
+([#channeling-detection](#channeling-detection)). Quality runs from 1 to 5: the
+rating of a cup that tasted right (4 if unrated), at most 3 beside a mild
+complaint, at most 2 beside a clear one (very sour, very bitter, bitter and
+drying); unrated complaints count as 3 and 1.
+
+**The estimate** is a normal prior updated by `n` tastings with noise `s`:
+
+    precision = 1/sd0^2 + n/s^2
+    mean      = (mean0/sd0^2 + sum/s^2) / precision
+
+A recipe is *off* when its taste is beyond 0.5 on one side with probability
+0.65, *confirmed* when it is within 0.5 with that probability and at least half
+its tastings were balanced. One recipe *beats* another when its quality is
+higher with probability 0.85.
+
+**The noise is the taster's own**, pooled from repeats of any recipe on the setup
+and shrunk like the shot noise ([#deadband](#deadband)):
+`s = sqrt((ss + 8 * 0.8^2) / (df + 8))`, at least 0.5, for taste and rating
+separately.
+
+| Taster | `s` | A mild "sour" acts after |
+|---|---|---|
+| New | 0.8 | 2 tastings |
+| Consistent (about 6 agreeing repeats) | 0.6 | 1 |
+| Inconsistent | 1.0 | 3 |
+
+"Very sour", "very bitter" and "bitter and drying" act at once for all three.
+
+Every number here is a judgment call, not a literature value.
+
 ---
 
 ## 6. The simulator {#simulator}

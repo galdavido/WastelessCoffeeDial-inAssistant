@@ -208,6 +208,91 @@ CONSTANTS: dict[str, Constant] = {
         "#best-shot",
         "how far the experiment moves the grind from a good setting",
     ),
+    "taste_noise_prior": Constant(
+        0.8,
+        "scale steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far one tasting, or one rating, lands from what this taster "
+        "would say of the same recipe on average",
+    ),
+    "taste_noise_prior_weight": Constant(
+        8.0,
+        "df",
+        "HEURISTIC",
+        "#taste-noise",
+        "repeat tastings at which the measured scatter and the prior weigh equally",
+    ),
+    "taste_noise_floor": Constant(
+        0.5,
+        "scale steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "agreement on a five-step scale never proves a taster has no noise",
+    ),
+    "taste_prior_sd": Constant(
+        1.0,
+        "taste steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "how far from balanced a recipe may plausibly sit before any tasting",
+    ),
+    "taste_off_threshold": Constant(
+        0.5,
+        "taste steps",
+        "HEURISTIC",
+        "#taste-noise",
+        "where balanced ends and sour or bitter begins",
+    ),
+    "taste_confidence": Constant(
+        0.65,
+        "probability",
+        "HEURISTIC",
+        "#taste-noise",
+        "how sure the taste must be before it moves or settles a recipe",
+    ),
+    "taste_window_days": Constant(
+        14.0,
+        "days",
+        "HEURISTIC",
+        "#taste-noise",
+        "tastings further apart than this describe a different, older coffee",
+    ),
+    "recipe_ratio_tolerance": Constant(
+        0.1,
+        "ratio",
+        "HEURISTIC",
+        "#taste-noise",
+        "yields this close are one recipe; the taste lever moves further",
+    ),
+    "recipe_temp_tolerance_c": Constant(
+        0.5,
+        "C",
+        "HEURISTIC",
+        "#taste-noise",
+        "temperatures this close are one recipe; the taste lever moves 1 C",
+    ),
+    "quality_prior_mean": Constant(
+        3.5,
+        "rating",
+        "HEURISTIC",
+        "#taste-noise",
+        "what an untasted recipe is assumed to be worth",
+    ),
+    "quality_prior_sd": Constant(
+        1.0,
+        "rating",
+        "HEURISTIC",
+        "#taste-noise",
+        "how widely recipes differ in quality",
+    ),
+    "quality_confidence": Constant(
+        0.85,
+        "probability",
+        "HEURISTIC",
+        "#taste-noise",
+        "how sure one recipe must be of being better before it displaces another",
+    ),
     "temp_tolerance_c": Constant(
         1.0,
         "C",
@@ -365,6 +450,23 @@ class ShotRecord:
     # darker, less dense roast fills the basket at fewer grams, so grams alone
     # misstate the bed depth (docs/science.md#dose-term).
     roast_level_ord: int | None = None
+
+
+Verdict = Literal["off", "confirmed", "promising", "unclear", "untasted"]
+
+
+@dataclass(frozen=True)
+class TasteReading:
+    """What the tastings of one recipe add up to -- docs/science.md#taste-noise."""
+
+    verdict: Verdict
+    # -1 sour, +1 bitter; 0 unless the verdict is "off".
+    side: int = 0
+    # At least half of the bitter-side tastings were drying too.
+    drying: bool = False
+    tastings: int = 0
+    # How many of the tastings were on `side`.
+    agreeing: int = 0
 
 
 @dataclass(frozen=True)
