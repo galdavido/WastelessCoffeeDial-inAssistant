@@ -35,7 +35,8 @@ The tree is in README's "Project layout"; what it does not say:
 
 - `src/core/routes/` — one `APIRouter` per area: `meta` (shell, health,
   version, whoami), `account` (sign-in, export, deletion), `recipe` (scan, recommendation, feedback, photos),
-  `coffees` (library + shot history), `gear` (equipment, setups, settings).
+  `coffees` (library + shot history), `gear` (equipment, setups, settings),
+  `reports` (bug reports, accounts mode only).
   `common.py` holds `STATIC_DIR` and the request-scoped `active_setup`
   dependency.
 - `src/core/` — `web_server.py` (entry), `web_schemas.py` (request models),
@@ -43,7 +44,8 @@ The tree is in README's "Project layout"; what it does not say:
   `docs/openapi.json`), the route helpers
   (`parsing.py`, `beans.py`, `setups.py`, `shots.py`), `auth.py` (the three
   modes), accounts mode's `accounts.py`, `auth_codes.py`, `mailer.py`,
-  `account_data.py` and `housekeeping.py`, `uploads.py` (whose each photo is),
+  `account_data.py`, `bug_reports.py` and `housekeeping.py`, `request_id.py`
+  (the id a report shares with the log), `uploads.py` (whose each photo is),
   DB bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
   → `calibration.py` → `next_step.py` (best-recipe memory, then the correction)
   → `brewing.py` (pure, no DB) → rationale. `taste.py` (pure) pools the tastings

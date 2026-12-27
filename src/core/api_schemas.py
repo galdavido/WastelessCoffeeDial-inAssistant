@@ -410,6 +410,10 @@ class VersionOut(_Strict):
     ai_suggestion: bool
     # So a signed-out page knows whether it can offer to sign in.
     auth_mode: str
+    # Whether problems can be reported from inside the app here.
+    bug_reports: bool
+    # Whom to write to when signing in does not work.
+    contact_email: str | None
 
 
 class WhoamiOut(_Strict):

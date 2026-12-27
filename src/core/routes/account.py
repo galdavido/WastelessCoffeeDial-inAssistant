@@ -25,6 +25,7 @@ from ..accounts import (
 from ..api_schemas import CodeSentOut, StatusOut
 from ..auth import accounts_only, current_account
 from ..auth_codes import TooManyCodes, issue_code, normalise_email, redeem_code
+from ..bug_reports import export_screenshots
 from ..db_session import get_db
 from ..housekeeping import sweep_soon
 from ..mailer import MailError, Purpose
@@ -118,10 +119,11 @@ def sign_out(
 def export_account(
     account: Account = Depends(current_account), db: Session = Depends(get_db)
 ) -> StreamingResponse:
-    """Everything the account has, as a ZIP: data.json and the bag photos."""
+    """Everything the account has, as a ZIP: data.json and every picture."""
+    owner = owner_for(account.id)
     return StreamingResponse(
         stream_export(
-            export_data(db, account), owned_photos(db, owner_for(account.id))
+            export_data(db, account), owned_photos(db, owner), export_screenshots(owner)
         ),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="barista-ai-data.zip"'},

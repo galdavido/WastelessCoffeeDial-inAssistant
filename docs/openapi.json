@@ -471,6 +471,28 @@
         "title": "Body_analyze_image_api_analyze_post",
         "type": "object"
       },
+      "Body_send_bug_report_api_reports_post": {
+        "properties": {
+          "report": {
+            "title": "Report",
+            "type": "string"
+          },
+          "screenshots": {
+            "default": [],
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Screenshots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "Body_send_bug_report_api_reports_post",
+        "type": "object"
+      },
       "ClicksReasonOut": {
         "additionalProperties": false,
         "description": "The hard floor, or the softer warning line; both null when absent.",
@@ -2752,6 +2774,21 @@
             "title": "Auth Mode",
             "type": "string"
           },
+          "bug_reports": {
+            "title": "Bug Reports",
+            "type": "boolean"
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
           "engine_version": {
             "title": "Engine Version",
             "type": "string"
@@ -2761,7 +2798,9 @@
           "asset_version",
           "engine_version",
           "ai_suggestion",
-          "auth_mode"
+          "auth_mode",
+          "bug_reports",
+          "contact_email"
         ],
         "title": "VersionOut",
         "type": "object"
@@ -2865,7 +2904,7 @@
     },
     "/api/account/export": {
       "get": {
-        "description": "Everything the account has, as a ZIP: data.json and the bag photos.",
+        "description": "Everything the account has, as a ZIP: data.json and every picture.",
         "operationId": "export_account_api_account_export_get",
         "responses": {
           "200": {
@@ -3584,6 +3623,45 @@
           }
         },
         "summary": "Refresh Recommendation"
+      }
+    },
+    "/api/reports": {
+      "post": {
+        "description": "Take a report in. Sending the same one again changes nothing.",
+        "operationId": "send_bug_report_api_reports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_send_bug_report_api_reports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Bug Report"
       }
     },
     "/api/settings": {

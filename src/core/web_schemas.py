@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Names typed by a person: a coffee, a roaster, a grinder, a setup. The cap is
 # far above anything real and only stops a runaway paste reaching the table.
@@ -157,3 +158,53 @@ class CodeInput(BaseModel):
     challenge_id: Annotated[str, Field(max_length=64)]
     # Longer than the six digits, for the spaces that come with pasting.
     code: Annotated[str, Field(max_length=32)]
+
+
+# --- Bug reports -------------------------------------------------------------
+
+# Postgres cannot store a NUL character, and no phone types one.
+_NO_NUL = r"^[^\x00]*$"
+ShortText = Annotated[str, Field(max_length=100, pattern=_NO_NUL)]
+
+
+class _ReportPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReportEvent(_ReportPart):
+    """One thing that happened in the app before the report."""
+
+    at: datetime
+    kind: Literal["screen", "request", "error"]
+    text: Annotated[str, Field(max_length=300, pattern=_NO_NUL)]
+
+
+class ReportDetails(_ReportPart):
+    """What the app adds by itself. The form shows all of it before sending."""
+
+    app_version: int | None
+    server_version: int | None
+    engine_version: ShortText | None
+    user_agent: Annotated[str, Field(max_length=500, pattern=_NO_NUL)]
+    screen_size: ShortText
+    language: ShortText
+    installed: bool
+    online: bool
+    screen: ShortText
+    dialog: ShortText | None
+    bean_id: int | None
+    recommendation_id: int | None
+    events: Annotated[list[ReportEvent], Field(max_length=20)]
+
+
+class BugReportInput(_ReportPart):
+    id: UUID
+    text: Annotated[str, Field(max_length=4000, pattern=_NO_NUL)]
+    details: ReportDetails
+
+    @field_validator("text")
+    @classmethod
+    def _says_something(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("say what happened")
+        return value
