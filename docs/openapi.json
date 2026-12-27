@@ -2800,6 +2800,76 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account": {
+      "delete": {
+        "description": "Delete the account and everything in it, at once and for good.",
+        "operationId": "remove_account_api_account_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Account"
+      }
+    },
+    "/api/account/delete-code": {
+      "post": {
+        "description": "Deleting asks for a new code, so that an unlocked phone is not enough.",
+        "operationId": "send_delete_code_api_account_delete_code_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Send Delete Code"
+      }
+    },
+    "/api/account/export": {
+      "get": {
+        "description": "Everything the account has, as a ZIP: data.json and the bag photos.",
+        "operationId": "export_account_api_account_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Account"
+      }
+    },
     "/api/ai-suggestion": {
       "post": {
         "description": "EXPERIMENTAL: the next shot as the language model would pull it.\n\nIndependent of the engine by design -- the model never sees the engine's\nrecipe -- and stored with ``source='ai'`` so the two can be compared.",

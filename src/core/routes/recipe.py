@@ -39,9 +39,9 @@ from ..engine import (
 )
 from ..setups import get_default_dose_g
 from ..shots import known_bean, save_shot
-from ..uploads import owns_upload, record_upload
+from ..uploads import owns_upload, record_upload, uploads_dir
 from ..web_schemas import AiSuggestionRequest, FeedbackRequest, RecommendationRequest
-from .common import active_setup, server_error, uploads_dir
+from .common import active_setup, server_error
 
 logger = logging.getLogger("wcda.routes")
 

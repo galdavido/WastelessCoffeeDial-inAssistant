@@ -1,19 +1,35 @@
-"""Signing in and out with a code sent by e-mail. Accounts mode only."""
+"""Signing in with a code sent by e-mail, and leaving again with your data.
+
+Accounts mode only: in the other modes every route here is a 404, so the
+history on the dev and friends instances cannot be deleted through them.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from ..accounts import COOKIE, end_session, get_or_create_account, start_session
+from database.models import Account
+
+from ..account_data import delete_account, export_data, stream_export
+from ..accounts import (
+    COOKIE,
+    end_session,
+    get_or_create_account,
+    owner_for,
+    start_session,
+)
 from ..api_schemas import CodeSentOut, StatusOut
-from ..auth import accounts_only
+from ..auth import accounts_only, current_account
 from ..auth_codes import TooManyCodes, issue_code, normalise_email, redeem_code
 from ..db_session import get_db
 from ..mailer import MailError, Purpose
+from ..uploads import owned_photos
 from ..web_schemas import CodeInput, EmailInput
+from .common import server_error
 
 router = APIRouter(dependencies=[Depends(accounts_only)])
 
@@ -39,12 +55,14 @@ def _send(db: Session, request: Request, email: str, purpose: Purpose) -> str:
         ) from exc
 
 
+def _bad_code() -> HTTPException:
+    return HTTPException(status_code=400, detail="That code is wrong or has expired.")
+
+
 def _redeem(db: Session, body: CodeInput, purpose: Purpose) -> str:
     email = redeem_code(db, body.challenge_id, body.code, purpose)
     if email is None:
-        raise HTTPException(
-            status_code=400, detail="That code is wrong or has expired."
-        )
+        raise _bad_code()
     return email
 
 
@@ -93,3 +111,45 @@ def sign_out(
         end_session(db, token)
     _clear_cookie(response)
     return {"status": "signed_out"}
+
+
+@router.get("/api/account/export", response_class=StreamingResponse)
+def export_account(
+    account: Account = Depends(current_account), db: Session = Depends(get_db)
+) -> StreamingResponse:
+    """Everything the account has, as a ZIP: data.json and the bag photos."""
+    return StreamingResponse(
+        stream_export(
+            export_data(db, account), owned_photos(db, owner_for(account.id))
+        ),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="barista-ai-data.zip"'},
+    )
+
+
+@router.post("/api/account/delete-code", response_model=CodeSentOut)
+def send_delete_code(
+    request: Request,
+    account: Account = Depends(current_account),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Deleting asks for a new code, so that an unlocked phone is not enough."""
+    return {"challenge_id": _send(db, request, account.email, "delete")}
+
+
+@router.delete("/api/account", response_model=StatusOut)
+def remove_account(
+    body: CodeInput,
+    response: Response,
+    account: Account = Depends(current_account),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Delete the account and everything in it, at once and for good."""
+    if _redeem(db, body, "delete") != account.email:
+        raise _bad_code()
+    try:
+        delete_account(db, account)
+    except Exception as exc:
+        raise server_error(exc, "delete the account") from exc
+    _clear_cookie(response)
+    return {"status": "deleted"}
