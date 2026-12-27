@@ -7,14 +7,11 @@ cannot sign in. What a report says is never logged.
 
 from __future__ import annotations
 
-import io
 import logging
 import os
 from collections.abc import Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from PIL import Image, ImageOps
 from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -36,22 +33,10 @@ PER_SERVER_DAY = 100
 KEEP_REPORTS = timedelta(days=90)
 
 _DAY = timedelta(days=1)
-# A JPEG can be unpacked at a fraction of its size; the others cannot.
-_MAX_PIXELS_JPEG = 50_000_000
-_MAX_PIXELS = 25_000_000
-_MAX_SIDE = 2000
 # Any fixed number: it makes "count, then insert" one step for the whole server.
 _STORE_LOCK = 1_600_017
 # This many in a row, and it is the mail server rather than the report.
 _GIVE_UP_AFTER = 3
-# A small file can unpack to a hundred megabytes, so pictures take turns. One
-# thread rather than a lock: each thread that unpacked one would keep some of
-# that memory for itself afterwards.
-_unpacking = ThreadPoolExecutor(1, thread_name_prefix="screenshots")
-
-
-class BadScreenshot(Exception):
-    """Not a picture we can read."""
 
 
 class NotYourReport(Exception):
@@ -84,31 +69,6 @@ def warn_if_reports_go_nowhere() -> None:
 
 
 # --- taking one in -----------------------------------------------------------
-
-
-def clean_screenshot(content: bytes) -> bytes:
-    """The same picture as a new JPEG, without what the phone wrote beside it."""
-    return _unpacking.submit(_clean, content).result()
-
-
-def _clean(content: bytes) -> bytes:
-    try:
-        with Image.open(io.BytesIO(content), formats=("JPEG", "PNG", "WEBP")) as opened:
-            # Known from the header, before anything is unpacked.
-            most = _MAX_PIXELS_JPEG if opened.format == "JPEG" else _MAX_PIXELS
-            if opened.width * opened.height > most:
-                raise BadScreenshot("too many pixels")
-            opened.thumbnail((_MAX_SIDE, _MAX_SIDE))
-            upright = ImageOps.exif_transpose(opened).convert("RGBA")
-        page = Image.new("RGB", upright.size, "white")
-        page.paste(upright, mask=upright)
-        out = io.BytesIO()
-        page.save(out, "JPEG", quality=85)
-    except BadScreenshot:
-        raise
-    except Exception as exc:  # Pillow raises almost anything on a broken file
-        raise BadScreenshot("unreadable") from exc
-    return out.getvalue()
 
 
 class NotStored(Exception):

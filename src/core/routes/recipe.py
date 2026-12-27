@@ -15,6 +15,7 @@ from ai.suggestion import SuggestionError, suggest_shot, suggestion_enabled
 from ai.vision import VisionError, analyze_coffee_bag
 from database.models import Bean, BrewSetup, as_float
 
+from ..ai_budget import allow
 from ..ai_facts import (
     persist_suggestion,
     record_unseen_suggestion,
@@ -94,7 +95,7 @@ def _recommend(
         bean,
         dose_g,
         default_dose_g=roast_dose or get_default_dose_g(db, owner),
-        explain=explain,
+        explain=explain and allow(owner, "explain"),
     )
     coffee_data["preferred_dose_g"] = result.recipe.dose_g
     coffee_data["dose_from_roast"] = (
@@ -150,6 +151,11 @@ def analyze_image(
             detail=f"Image exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.",
         )
 
+    if not allow(owner, "scan"):
+        raise HTTPException(
+            status_code=429,
+            detail="No more bag scans today. Tap Add to enter the coffee by hand.",
+        )
     try:
         coffee_data = analyze_coffee_bag(content)
     except VisionError as exc:

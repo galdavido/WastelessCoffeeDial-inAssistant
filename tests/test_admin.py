@@ -308,6 +308,20 @@ class TestComposeHostnamesAreUnambiguous(unittest.TestCase):
         self.assertIn("name: wcda-accounts\n", compose)
         self.assertIn('"127.0.0.1:8084:8080"', compose)
 
+    def test_the_invited_stack_is_private_and_by_invitation(self) -> None:
+        compose = (ROOT / "compose.invited.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: wcda-invited\n", compose)
+        self.assertIn("@wcda-invited-db:5432", compose)
+        self.assertIn("POSTGRES_HOST: wcda-invited-db\n", compose)
+        self.assertNotIn("@db:5432", compose)
+        # Funnel is the only way in, and nothing in .env can change the mode.
+        self.assertIn('- "127.0.0.1:8085:8080"', compose)
+        self.assertIn("WCDA_AUTH_MODE: accounts\n", compose)
+        self.assertIn("${WCDA_INVITED_EMAILS:?", compose)
+        self.assertNotIn("WCDA_MAIL:", compose)
+        # Without it all visitors share one address, and one limit on codes.
+        self.assertIn("FORWARDED_ALLOW_IPS: 172.16.0.0/12,", compose)
+
     def test_the_overlay_still_only_touches_web(self) -> None:
         # Attaching db or db-backup to the prod network would put a second
         # `db` on their own network too.

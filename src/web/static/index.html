@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=62" />
+  <link rel="stylesheet" href="/static/style.css?v=64" />
 </head>
 <body>
   <div id="app">
@@ -72,6 +72,8 @@
             </label>
             <input type="file" id="file-input" accept="image/*" capture="environment" class="file-input-hidden" />
           </div>
+          <!-- Accounts mode only -->
+          <p class="scan-notice" id="scan-notice" hidden>Google's AI reads the photo, and writes the explanations from your coffees and shots.</p>
 
           <div class="install-hint" id="install-hint" hidden>
             <strong>iPhone install tip:</strong> in Safari, tap Share then Add to Home Screen.
@@ -391,6 +393,7 @@
       <form id="signin-code-form" class="signin-form" hidden>
         <h2 class="signin-title">Check your mail</h2>
         <p class="dialog-hint">We sent a code to <strong id="signin-sent-to"></strong>. It works for 10 minutes.</p>
+        <p class="dialog-hint">Nothing came? Look in the spam folder. This app is by invitation, so if you have not been invited, ask whoever sent you the link.</p>
         <label class="field">
           <span class="field-label">Code</span>
           <input class="input input-code" id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" required />
@@ -849,6 +852,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=62"></script>
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>

@@ -73,10 +73,11 @@ docker compose -f compose.yaml -f compose.admin.yaml up -d --build     # dev + /
 
 ### Accounts mode
 
-For people outside the tailnet: anyone with an e-mail address can sign in with
-a 6-digit code, download their data and delete their account. It is not public
-yet. To try it, start its own stack beside the others, on data you can throw
-away:
+For people outside the tailnet: anyone on the invite list can sign in with a
+6-digit code sent by e-mail, download their data and delete their account.
+[`docs/invited-setup.md`](docs/invited-setup.md) runs it for friends, over a
+public link. To try it, start its own stack beside the others, on data you can
+throw away:
 
 ```bash
 export WCDA_AUTH_SECRET=$(openssl rand -hex 32)
@@ -87,6 +88,8 @@ docker compose -f compose.accounts.yaml logs web | grep "code for"     # the sig
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `WCDA_AUTH_SECRET` | Signs the codes; 32+ characters, required | — |
+| `WCDA_INVITED_EMAILS` | Who may sign in: addresses with commas between them, or `*` for anyone; required | — |
+| `WCDA_AI_DAILY_CAP` | Bag scans and explanations a day for everyone together; each person has 20 and 60 | `300` |
 | `WCDA_SMTP_HOST`, `WCDA_SMTP_PORT`, `WCDA_SMTP_USER`, `WCDA_SMTP_PASSWORD` | The mail server; 587 with STARTTLS or 465 with TLS | port `587` |
 | `WCDA_MAIL_FROM` | The sender address | — |
 | `WCDA_MAIL_DAILY_CAP` | The most codes the whole server sends in 24 hours | `200` |
@@ -126,7 +129,7 @@ PostgreSQL 16, schema managed by Alembic in `migrations/`. The app runs
 Migrations are hand-written — do not autogenerate them.
 
 Each stack's `db-backup` service writes a nightly dump: prod to `backups/db/`,
-dev to `backups/dev-db/` (`backups/` is git-ignored). Despite the `.sql.gz`
+dev to `backups/dev-db/`, invited friends to `backups/invited/` (`backups/` is git-ignored). Despite the `.sql.gz`
 name they are plain SQL, so restore with a straight redirect into `psql`, not
 through `gunzip`:
 

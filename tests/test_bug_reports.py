@@ -17,12 +17,12 @@ from PIL import Image
 
 from _db import AccountsTestCase
 from core.bug_reports import (
-    clean_screenshot,
     mail_report,
     warn_if_reports_go_nowhere,
 )
 from core.housekeeping import run_housekeeping
 from core.mailer import MailError
+from core.pictures import clean_jpeg
 
 _TO = "reports-inbox@example.com"
 
@@ -332,7 +332,7 @@ class TestWhatIsAccepted(ReportsTestCase):
             (400, (b"",)),
             (400, (whole[: len(whole) // 2],)),
             (400, (picture((5_001, 5_000), "PNG"),)),
-            (400, (picture((10_001, 5_000)),)),
+            (400, (picture((10_201, 5_000)),)),
             (400, (picture(kind="GIF"),)),
             (413, (whole + b"\0" * (8 * 1024 * 1024),)),
             (400, (whole,) * 4),
@@ -361,8 +361,8 @@ class TestWhatIsAccepted(ReportsTestCase):
             busy -= 1
             return original(*args, **kwargs)
 
-        with patch("core.bug_reports.Image.open", slow), ThreadPoolExecutor(4) as pool:
-            list(pool.map(clean_screenshot, [picture()] * 4))
+        with patch("core.pictures.Image.open", slow), ThreadPoolExecutor(4) as pool:
+            list(pool.map(clean_jpeg, [picture()] * 4, [100] * 4))
         self.assertEqual(most, 1)
 
     def test_bad_text_and_details_are_refused(self) -> None:

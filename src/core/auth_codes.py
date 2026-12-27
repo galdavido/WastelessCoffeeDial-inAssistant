@@ -10,7 +10,6 @@ import hashlib
 import hmac
 import ipaddress
 import os
-import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -28,12 +27,6 @@ PER_EMAIL_MINUTE = 1
 PER_EMAIL_HOUR = 5
 PER_IP_HOUR = 20
 
-_MAX_EMAIL_CHARS = 254
-# Plain addresses only. The rarer legal forms -- comments, quotes, a name in
-# front -- would let one inbox be written as any number of different addresses,
-# each with a limit of its own.
-_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-_EMAIL_RE = re.compile(rf"[a-z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(\.{_LABEL})+")
 # Any fixed number: it makes "count, then insert" one step for the whole server.
 _ISSUE_LOCK = 1_600_016
 
@@ -42,13 +35,6 @@ class TooManyCodes(Exception):
     def __init__(self, retry_after_s: int) -> None:
         super().__init__(f"try again in {retry_after_s} s")
         self.retry_after_s = retry_after_s
-
-
-def normalise_email(raw: str) -> str:
-    email = raw.strip().lower()
-    if len(email) > _MAX_EMAIL_CHARS or not _EMAIL_RE.fullmatch(email):
-        raise ValueError("not an e-mail address")
-    return email
 
 
 def _digest(*parts: str) -> str:

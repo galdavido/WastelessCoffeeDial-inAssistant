@@ -320,21 +320,32 @@ class TestRequestIdentity(unittest.TestCase):
         from core.auth import check_auth_config
 
         secret = {"WCDA_AUTH_SECRET": "s" * 32}
-        smtp = {"WCDA_SMTP_HOST": "mail.test", "WCDA_MAIL_FROM": "a@mail.test"}
+        smtp = {
+            "WCDA_SMTP_HOST": "mail.test",
+            "WCDA_MAIL_FROM": "a@mail.test",
+            "WCDA_INVITED_EMAILS": "*",
+        }
+        alone = {k: v for k, v in smtp.items() if k != "WCDA_INVITED_EMAILS"}
         good: tuple[dict[str, str], ...] = (
-            {**secret, "WCDA_MAIL": "log"},
+            {**secret, "WCDA_MAIL": "log", "WCDA_INVITED_EMAILS": "*"},
             {**secret, **smtp},
             {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "50"},
+            {**secret, **smtp, "WCDA_INVITED_EMAILS": " Anna@Example.com, b@x.hu ,"},
         )
         bad: tuple[dict[str, str], ...] = (
             {**smtp},
             {"WCDA_AUTH_SECRET": "s" * 31, **smtp},
-            secret,
-            {**secret, "WCDA_SMTP_HOST": "mail.test"},
-            {**secret, "WCDA_MAIL_FROM": "a@mail.test"},
+            {**secret, "WCDA_INVITED_EMAILS": "*"},
+            {**secret, **smtp, "WCDA_SMTP_HOST": ""},
+            {**secret, **smtp, "WCDA_MAIL_FROM": ""},
+            {**secret, **alone},
+            {**secret, **alone, "WCDA_INVITED_EMAILS": " , "},
+            {**secret, **alone, "WCDA_INVITED_EMAILS": "anna@example.com;b@x.hu"},
+            {**secret, **alone, "WCDA_INVITED_EMAILS": "anna@example.com,*"},
             {**secret, **smtp, "WCDA_MAIL": "logg"},
             {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "0"},
             {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "many"},
+            {**secret, **smtp, "WCDA_AI_DAILY_CAP": "0"},
         )
         for env in good:
             with self.subTest(good=env), patch.dict(os.environ, env):
