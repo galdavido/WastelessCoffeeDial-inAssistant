@@ -23,6 +23,7 @@ from core.brewing import (
     MachineCaps,
     Recipe,
     ShotRecord,
+    TasteReading,
     apply_guardrails,
     beta_prior,
     correct,
@@ -471,6 +472,101 @@ class TestTastePolicy(unittest.TestCase):
         guarded = apply_guardrails(recipe, K6, FIXED_TEMP_MACHINE, [], TARGET)
         self.assertIsNone(guarded.brew_temp_c)
         self.assertIn("temp_not_controllable", guarded.guardrails_hit)
+
+
+class TestTasteVerdict(unittest.TestCase):
+    """docs/science.md#taste-noise: the recipe's tastings decide, not the last."""
+
+    def _correct(
+        self,
+        taste: TasteReading | None,
+        machine: MachineCaps = FIXED_TEMP_MACHINE,
+        **overrides: object,
+    ) -> Recipe:
+        base: dict[str, object] = {
+            "dose_g": 18.0,
+            "grind_clicks": 33.0,
+            "yield_g": 36.0,
+            "time_s": 28.0,
+        }
+        base.update(overrides)
+        shot = ShotRecord(**base)  # type: ignore[arg-type]
+        return correct(shot, TARGET, beta_prior(K6), K6, machine, taste=taste)
+
+    def test_unclear_in_the_band_repeats_the_real_recipe(self) -> None:
+        r = self._correct(
+            TasteReading("unclear", tastings=1),
+            taste_axis="sour",
+            yield_g=41.4,
+            time_s=31.0,
+        )
+        self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 41.4))
+        self.assertIn("again", r.grind_note or "")
+
+    def test_unclear_out_of_the_band_leaves_it_to_the_clock(self) -> None:
+        r = self._correct(
+            TasteReading("unclear", tastings=2), time_s=17.0, taste_axis="balanced"
+        )
+        assert r.grind_clicks is not None
+        self.assertTrue(is_finer(r.grind_clicks, 33.0, K6))
+
+    def test_promising_is_repeated_and_not_yet_called_on_target(self) -> None:
+        r = self._correct(TasteReading("promising", tastings=1), taste_axis="balanced")
+        self.assertEqual(r.grind_clicks, 33.0)
+        self.assertIn("promising", r.grind_note or "")
+        self.assertFalse(any("on target" in n for n in r.notes))
+
+    def test_promising_out_of_the_band_keeps_its_own_time(self) -> None:
+        r = self._correct(
+            TasteReading("promising", tastings=1), time_s=17.0, taste_axis="balanced"
+        )
+        self.assertEqual((r.grind_clicks, r.target_time_s), (33.0, 17))
+
+    def test_one_sour_cup_does_not_undo_a_confirmed_recipe(self) -> None:
+        r = self._correct(TasteReading("confirmed", tastings=4), taste_axis="sour")
+        self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 36.0))
+
+    def test_the_recipes_verdict_outranks_the_last_cup(self) -> None:
+        r = self._correct(
+            TasteReading("off", side=-1, tastings=3, agreeing=2), taste_axis="balanced"
+        )
+        assert r.yield_g is not None
+        self.assertGreater(r.yield_g, 36.0)
+        self.assertTrue(any("twice" in n for n in r.notes))
+
+    def test_drying_picks_the_grind_and_plain_bitter_the_yield(self) -> None:
+        drying = self._correct(TasteReading("off", side=1, drying=True, agreeing=2))
+        self.assertEqual(drying.grind_clicks, 34.0)
+        plain = self._correct(TasteReading("off", side=1, agreeing=2))
+        assert plain.yield_g is not None
+        self.assertEqual(plain.grind_clicks, 33.0)
+        self.assertLess(plain.yield_g, 36.0)
+
+    def test_a_good_cup_at_a_longer_ratio_keeps_it(self) -> None:
+        r = self._correct(None, taste_axis="balanced", yield_g=41.4, time_s=31.0)
+        self.assertEqual(r.yield_g, 41.4)
+
+    def test_a_repeat_inside_the_time_noise_keeps_the_yield(self) -> None:
+        shot = ShotRecord(18.0, grind_clicks=33.0, yield_g=41.4, time_s=27.8)
+        r = correct(shot, TARGET, beta_prior(K6), K6, FIXED_TEMP_MACHINE, noise_ln=0.12)
+        self.assertIn("again", r.grind_note or "")
+        self.assertEqual((r.grind_clicks, r.yield_g), (33.0, 41.4))
+
+    def test_a_repeat_keeps_a_temperature_outside_the_roasts_band(self) -> None:
+        r = self._correct(
+            TasteReading("unclear", tastings=1), PID_MACHINE, brew_temp_c=96.0
+        )
+        self.assertEqual(r.brew_temp_c, 96.0)
+
+    def test_a_recipe_already_at_the_long_end_moves_the_temperature(self) -> None:
+        r = self._correct(
+            TasteReading("off", side=-1, agreeing=2),
+            PID_MACHINE,
+            yield_g=40.0,
+            time_s=31.0,
+            brew_temp_c=93.0,
+        )
+        self.assertEqual(r.brew_temp_c, 94.0)
 
 
 class TestDeadband(unittest.TestCase):
