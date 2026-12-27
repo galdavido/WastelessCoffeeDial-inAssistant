@@ -33,3 +33,6 @@ labelled "your usual" when the engine is only repeating the habit.
 - Every number comes from the engine. `recipe.prep_is_usual` tells the browser
   whether pre-infusion and rest are the habit or a recommendation.
 - No recipe number changes, so `ENGINE_VERSION` stays.
+- Dragging ticks through `navigator.vibrate` where it exists. iPhones have no
+  such API, and iOS 26.5 reportedly closed the hidden-switch workaround for
+  anything but a real tap, so a dragged ruler stays silent there.

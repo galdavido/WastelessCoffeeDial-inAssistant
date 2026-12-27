@@ -1870,7 +1870,6 @@ function drawDial(name, spec) {
   tape.setAttribute('aria-valuemax', String(spec.max));
   if (marked && !values.includes(spec.mark)) values.push(spec.mark);
   const reset = $(`dial-${name}-reset`);
-  reset.hidden = spec.mark === null;
   reset.textContent = spec.mark === null ? '' : `Back to ${spec.mark}`;
   dials[name] = { ...spec, values, dragging: false, held: false, settle: null };
 }
@@ -1888,7 +1887,7 @@ function renderDialNote(name) {
     : diff === null ? `Recommended ${dial.mark}`
       : diff === 0 ? '✓ As recommended'
         : `${Math.abs(diff)} ${diff > 0 ? dial.more : dial.less}`;
-  $(`dial-${name}-reset`).classList.toggle('is-idle', diff === 0);
+  $(`dial-${name}-reset`).hidden = !diff;
   const tape = $(`dial-${name}-tape`);
   if (known) tape.setAttribute('aria-valuenow', String(value));
   else tape.removeAttribute('aria-valuenow');
@@ -1941,7 +1940,13 @@ function dialScrolled(name) {
   const at = dial.min + ($(`dial-${name}-tape`).scrollLeft / DIAL_PX) * dial.grid;
   const value = dial.values.reduce((best, v) =>
     (Math.abs(v - at) < Math.abs(best - at) ? v : best));
-  $(`wiz-${name}`).value = String(value);
+  const field = $(`wiz-${name}`);
+  if (field.value !== String(value)) {
+    field.value = String(value);
+    // A tick per step, a firmer one on the recommendation. Android only:
+    // Safari has no vibration API, and iOS 26.5 closed the ways around that.
+    navigator.vibrate?.(value === dial.mark ? 25 : 8);
+  }
   renderDialNote(name);
   settleDial(name);
 }
