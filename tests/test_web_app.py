@@ -114,6 +114,24 @@ class TestWebAppWiring(unittest.TestCase):
             self.assertNotIn(" style=", html, name)
             self.assertNotIn("<style", html, name)
 
+    def test_every_origin_flag_has_landscape_colours(self) -> None:
+        """A country added to ORIGIN_FLAGS alone would silently draw the
+        neutral dusk scene instead of its own colours."""
+        static = Path(__file__).resolve().parents[1] / "src" / "web" / "static"
+        script = (static / "app.js").read_text(encoding="utf-8")
+        flags = script.split("const ORIGIN_FLAGS = [")[1].split("];")[0]
+        scenes = script.split("const FLAG_SCENES = {")[1].split("};")[0]
+        tones = script.split("const TONES = {")[1].split("};")[0]
+
+        used = set(re.findall(r"\['[^']+', '([^']+)'\]", flags))
+        drawn = dict(re.findall(r"'([^']+)': '([^']+)'", scenes))
+        self.assertEqual(used, set(drawn))
+
+        known = set(re.findall(r"(\w+): \[", tones))
+        for flag, scene in drawn.items():
+            self.assertEqual(len(scene.split()), 5, flag)
+            self.assertLessEqual(set(scene.split()), known, flag)
+
     def test_static_assets_are_version_pinned(self) -> None:
         # The ?v= query must be present so a redeploy cannot reuse a cached URL.
         body = client.get("/").text

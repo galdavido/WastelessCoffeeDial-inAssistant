@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=66" />
+  <link rel="stylesheet" href="/static/style.css?v=67" />
 </head>
 <body>
   <div id="app">
@@ -54,15 +54,27 @@
 
       <!-- ── Home: start a new bag, or pick up one you already have ─────── -->
       <section class="tab-panel active" id="tab-home">
+        <!-- Pull down to reload the list. Decoration: the list itself says
+             what changed, and opening Home reloads it too. -->
+        <div class="pull-refresh" id="pull-refresh" aria-hidden="true">
+          <svg class="pull-dial" viewBox="0 0 64 64" fill="none">
+            <circle cx="32" cy="32" r="27" stroke="var(--border-2)" stroke-width="4.5" stroke-dasharray="2.2 5.13"/>
+            <path d="M32 2.5V10.5" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>
+            <circle cx="32" cy="32" r="18.5" fill="var(--accent)"/>
+            <path d="M32 15.5C26.5 22 26.5 27 32 32c5.5 5 5.5 10 0 16.5" stroke="var(--bg)" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </div>
         <div class="home-scroll">
 
           <!-- Journey 1: a bag you have never seen -->
           <div class="hero-card">
-            <div class="scan-hero">
-              <h2 class="scan-title">New coffee?</h2>
-              <p class="scan-subtitle">Photograph the bag for a recipe</p>
-            </div>
+            <h2 class="scan-title">New coffee?</h2>
 
+            <button class="btn btn-ghost btn-add" id="btn-add-log" type="button" aria-label="Add by hand">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>
+              </svg>
+            </button>
             <label class="btn btn-primary btn-scan" id="btn-scan" for="file-input">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
@@ -80,18 +92,9 @@
           </div>
 
           <!-- Journey 2: a bag already in the system -->
-          <div class="tab-header-row home-list-head">
-            <div>
-              <h2 class="tab-title">Your coffees</h2>
-              <p class="tab-subtitle">Tap one to dial it in</p>
-            </div>
-            <div class="tab-actions">
-              <button class="btn btn-sm btn-primary" id="btn-add-log">Add</button>
-              <button class="btn btn-sm btn-ghost" id="btn-refresh-logs">Refresh</button>
-            </div>
-          </div>
+          <h2 class="tab-title home-list-head">Your coffees</h2>
 
-          <div id="recent-list" class="logs-list">
+          <div id="recent-list" class="logs-list bean-list">
             <div class="logs-empty">Loading your coffees…</div>
           </div>
         </div>
@@ -676,6 +679,30 @@
     <img class="lightbox-img" id="photo-viewer-img" src="" alt="Coffee bag photo" />
   </div>
 
+  <!-- What else you can do with a coffee, from the ⋯ on its card. -->
+  <div class="dialog-overlay hidden" id="bean-menu-dialog">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="bean-menu-title">
+      <div class="dialog-head">
+        <h3 class="dialog-title" id="bean-menu-title"></h3>
+        <p class="dialog-sub" id="bean-menu-roaster"></p>
+      </div>
+      <div class="bean-menu">
+        <button class="bean-menu-item" id="btn-bean-photo" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>
+          Bag photo
+        </button>
+        <button class="bean-menu-item" id="btn-bean-edit" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+          Edit
+        </button>
+        <button class="bean-menu-item is-danger" id="btn-bean-delete" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+          Delete
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
@@ -905,7 +932,7 @@
     </div>
   </div>
 
-  <script src="/static/sound.js?v=66"></script>
-  <script src="/static/app.js?v=66"></script>
+  <script src="/static/sound.js?v=67"></script>
+  <script src="/static/app.js?v=67"></script>
 </body>
 </html>

@@ -154,7 +154,7 @@ def analyze_image(
     if not allow(owner, "scan"):
         raise HTTPException(
             status_code=429,
-            detail="No more bag scans today. Tap Add to enter the coffee by hand.",
+            detail="No more bag scans today. Tap the pencil to enter the coffee by hand.",
         )
     try:
         coffee_data = analyze_coffee_bag(content)

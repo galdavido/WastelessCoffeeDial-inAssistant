@@ -144,18 +144,6 @@ html, button, label, a, input, select { touch-action: manipulation; }
 /* Freeze the page behind an open dialog so it doesn't scroll under the modal. */
 body.modal-open .tab-panel { overflow: hidden; }
 
-.tab-header-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.tab-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .tab-title {
   font-family: var(--font-display);
   font-size: 25px;
@@ -163,12 +151,6 @@ body.modal-open .tab-panel { overflow: hidden; }
   letter-spacing: -.2px;
   color: var(--crema);
 }
-.tab-subtitle {
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-
 /* ── Scan – idle ─────────────────────────────────────────────────────────── */
 /* Hero, capture button and the hidden file input are one raised surface, lit
    from behind rather than outlined. */
@@ -181,9 +163,7 @@ body.modal-open .tab-panel { overflow: hidden; }
   border: 1px solid var(--border);
   box-shadow: var(--lift);
 }
-.scan-hero { min-width: 0; }
-.scan-title { font-family: var(--font-display); font-size: 22px; font-weight: 400; line-height: 1.2; color: var(--crema); }
-.scan-subtitle { font-size: 13px; color: var(--text-2); line-height: 1.4; }
+.scan-title { flex: 1; min-width: 0; font-family: var(--font-display); font-size: 22px; font-weight: 400; line-height: 1.2; color: var(--crema); }
 .scan-notice { margin: 8px 4px 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .file-input-hidden {
   position: absolute;
@@ -228,112 +208,84 @@ body.modal-open .tab-panel { overflow: hidden; }
   margin-top: 12px;
   padding: 14px;
 }
-.log-card {
-  --log-pad: 14px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
+/* A coffee on the home page: the origin's landscape is the card. */
+.bean-card {
+  position: relative;
+  isolation: isolate;
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: 128px;
+  padding: 0 0 12px 16px;
   border-radius: var(--radius);
-  padding: var(--log-pad);
+  border: 1px solid var(--border);
   overflow: hidden;
 }
-
-/* Swipeable media strip, full-bleed across the top of the card. The negative
-   margins cancel the card padding so it meets the rounded border. */
-.log-media {
-  position: relative;
-  margin: calc(-1 * var(--log-pad)) calc(-1 * var(--log-pad)) 12px;
-  height: 104px;
-  border-bottom: 1px solid var(--border);
+.bean-card:active:not(:has(.bean-more:active)) { transform: scale(.99); }
+.bean-card:has(.bean-open:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bean-art { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; }
+/* What keeps the text readable whatever the flag. */
+.bean-card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(180deg, rgba(18,16,14,.18), rgba(18,16,14,.66) 75%);
 }
-.log-media-track {
-  display: flex;
-  height: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
+.bean-card-top { display: flex; align-items: center; gap: 8px; height: 44px; }
+.bean-origin {
+  flex: 1; min-width: 0;
+  font-size: 13px; font-weight: 600; color: var(--crema);
 }
-.log-media-track::-webkit-scrollbar { display: none; }
-.log-media-slide {
-  flex: 0 0 100%;
-  height: 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-}
-.log-photo { width: 100%; height: 100%; object-fit: cover; display: block; }
-
-.log-media-dots {
-  position: absolute; right: 10px; bottom: 9px;
-  display: flex; gap: 6px;
-  padding: 4px 6px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, .38);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-}
-.log-dot {
-  width: 7px; height: 7px; padding: 0;
-  border: none; border-radius: 50%;
-  background: rgba(255, 255, 255, .45);
-  cursor: pointer;
-  transition: background .2s, transform .2s;
+.bean-more {
+  position: relative; z-index: 1;      /* above the name's full-card ::after */
+  flex: none; width: 48px; height: 44px;
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: none; color: var(--crema); cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.log-dot.active { background: #fff; transform: scale(1.25); }
-
-.origin-art {
-  position: relative;
-  width: 100%; height: 100%;
+.bean-more svg { width: 20px; height: 20px; }
+.bean-card-foot { display: flex; align-items: flex-end; gap: 12px; padding-right: 16px; }
+.bean-text { flex: 1; min-width: 0; }
+.bean-name { font: inherit; }
+.bean-open {
+  display: block; width: 100%;
+  background: none; border: none; cursor: pointer; text-align: left;
+  font-family: var(--font-display); font-size: 23px; line-height: 1.2;
+  color: var(--crema);
+  -webkit-tap-highlight-color: transparent;
 }
-.origin-art svg { display: block; width: 100%; height: 100%; }
-.origin-art-label {
-  position: absolute; left: 12px; bottom: 9px; right: 12px;
-  display: flex; align-items: center; gap: 8px;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .75);
-}
-.origin-art-flag { font-size: 20px; line-height: 1; flex-shrink: 0; }
-.origin-art-name {
-  font-size: 14px; font-weight: 700; color: #fff;
-  letter-spacing: .2px;
+.bean-open:focus-visible { outline: none; }
+.bean-open::after { content: ""; position: absolute; inset: 0; }
+.bean-line { font-size: 13px; line-height: 1.45; color: var(--text-1); }
+.bean-origin, .bean-open, .bean-line {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.log-card-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+.bean-grind { flex: none; font-size: 12px; color: var(--text-1); text-align: right; }
+.bean-grind-value {
+  display: block;
+  font-family: var(--font-display); font-size: 34px; line-height: 1.05; color: var(--crema);
 }
-.log-title {
-  font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 400;
-  line-height: 1.25;
-  color: var(--crema);
+/* Older shots can hold words ("1 rot 23 clicks") instead of a number. */
+.bean-grind-value.is-long { max-width: 110px; font-size: 18px; line-height: 1.15; }
+
+.bean-menu { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.bean-menu-item {
+  display: flex; align-items: center; gap: 14px;
+  width: 100%; min-height: 54px; padding: 0 20px;
+  background: none; border: none; cursor: pointer;
+  font: 500 16px var(--font-ui); color: var(--text-1); text-align: left;
 }
-.log-meta {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-2);
-  line-height: 1.35;
+.bean-menu-item + .bean-menu-item { border-top: 1px solid var(--border); }
+.bean-menu-item:active { background: var(--bg-input); }
+.bean-menu-item svg { width: 20px; height: 20px; flex: none; }
+.bean-menu-item.is-danger { color: #D77A68; }
+
+/* Pull to refresh: a strip above the page that the finger opens. */
+#tab-home { overscroll-behavior-y: contain; }
+.pull-refresh {
+  display: flex; align-items: center; justify-content: center;
+  height: var(--pull, 0px); overflow: hidden;
+  transition: height .24s var(--ease);
 }
-.log-rating {
-  flex-shrink: 0;
-  height: fit-content;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(198, 123, 69, 0.15);
-  border: 1px solid rgba(198, 123, 69, 0.3);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
-}
-.log-actions {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-}
+.pull-refresh.is-pulling { transition: none; }
+.pull-dial { flex: none; width: 38px; height: 38px; transform: rotate(var(--turn, 0deg)); }
+.pull-refresh.is-refreshing .pull-dial { animation: spin 1s linear infinite; }
 .log-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -355,14 +307,6 @@ body.modal-open .tab-panel { overflow: hidden; }
   color: var(--text-1);
   font-variant-numeric: tabular-nums;
   word-break: break-word;
-}
-.log-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--text-2);
 }
 /* ── Scan – loading ──────────────────────────────────────────────────────── */
 .scan-loading {
@@ -582,7 +526,8 @@ select.input { background-image: none; }
 .btn-sm.btn-primary { box-shadow: inset 0 0 0 1px rgba(0,0,0,.24); }
 
 .btn-scan { flex-shrink: 0; min-height: 44px; padding: 9px 18px; }
-.btn-scan svg { width: 20px; height: 20px; }
+.btn-scan svg, .btn-add svg { width: 20px; height: 20px; }
+.btn-add { flex-shrink: 0; width: 46px; height: 46px; padding: 0; }
 .btn-success svg { width: 16px; height: 16px; }
 
 /* ── Bottom navigation ────────────────────────────────────────────────────── */
@@ -812,7 +757,6 @@ select.input { background-image: none; }
 .lightbox-close:active { background: rgba(255, 255, 255, .26); }
 
 /* The bag photo on a card is tappable. */
-.log-photo { cursor: zoom-in; }
 
 /* ── Toast ───────────────────────────────────────────────────────────────── */
 .toast {
@@ -845,25 +789,14 @@ select.input { background-image: none; }
   .coffee-card,
   .recommendation-card,
   .feedback-bar,
-  .setting-card,
-  .log-card {
+  .setting-card {
     padding: 12px;
   }
-
-  /* Keep the full-bleed artwork aligned with the tighter card padding. */
-  .log-card { --log-pad: 12px; }
-  .log-media { height: 92px; }
 
   .setting-card-row {
     gap: 10px;
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .tab-actions {
-    flex-direction: column;
-    align-items: stretch;
-    width: 106px;
   }
 
   .setting-inline {
@@ -961,6 +894,9 @@ select.input { background-image: none; }
     padding: 16px;
   }
 
+
+  .bean-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  .bean-list .logs-empty { grid-column: 1 / -1; }
 
   .toast { bottom: 24px; }
 }
@@ -1086,9 +1022,7 @@ select.input { background-image: none; }
    here sized it to an already-padded box, so content was clipped short of
    the nav and the leftover padding showed as dead space. */
 .home-scroll { display: block; }
-.home-list-head { margin-top: 26px; }
-.log-card.is-tappable { cursor: pointer; }
-.log-card.is-tappable:active { transform: scale(.995); }
+.home-list-head { margin: 22px 0 12px; }
 
 /* Which setup a recipe was computed for. */
 .recipe-for {
