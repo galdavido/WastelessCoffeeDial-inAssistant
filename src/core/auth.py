@@ -27,7 +27,13 @@ from __future__ import annotations
 import logging
 import os
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from database.models import Account
+
+from .accounts import COOKIE, owner_for, session_account
+from .db_session import get_db
 
 logger = logging.getLogger("wcda.auth")
 
@@ -83,8 +89,26 @@ def single_user_owner() -> str:
     return os.getenv("WCDA_SINGLE_USER", DEFAULT_OWNER).strip().lower() or DEFAULT_OWNER
 
 
-def get_owner(request: Request) -> str:
-    """FastAPI dependency: the owner a request's queries must be scoped to."""
+def accounts_only() -> None:
+    """FastAPI dependency: this route does not exist in the other modes."""
+    if auth_mode() != "accounts":
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def current_account(request: Request, db: Session = Depends(get_db)) -> Account:
+    """FastAPI dependency: the signed-in account. Accounts mode only."""
+    token = request.cookies.get(COOKIE)
+    account = session_account(db, token) if token else None
+    if account is None:
+        raise HTTPException(status_code=401, detail="Sign in to continue.")
+    return account
+
+
+def get_owner(request: Request, db: Session = Depends(get_db)) -> str:
+    """FastAPI dependency: the owner a request's queries must be scoped to.
+
+    Only accounts mode uses ``db``.
+    """
     mode = auth_mode()
     if mode == "tailscale":
         login = (request.headers.get(_IDENTITY_HEADER) or "").strip().lower()
@@ -104,7 +128,7 @@ def get_owner(request: Request) -> str:
             )
         return login
     if mode == "accounts":
-        raise HTTPException(status_code=401, detail="Sign in to continue.")
+        return owner_for(current_account(request, db).id)
     if mode != "single":
         raise HTTPException(status_code=500, detail="Sign-in is misconfigured.")
     return single_user_owner()

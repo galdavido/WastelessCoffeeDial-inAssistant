@@ -6,13 +6,15 @@ import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
 
 from ai.suggestion import suggestion_enabled
 
 from ..api_schemas import VersionOut, WhoamiOut
-from ..auth import auth_mode, get_owner
+from ..auth import auth_mode, current_account, get_owner
+from ..db_session import get_db
 from ..engine import ENGINE_VERSION
 from .common import STATIC_DIR
 
@@ -76,16 +78,24 @@ def get_version() -> dict[str, Any]:
         "asset_version": _ASSET_VERSION,
         "engine_version": ENGINE_VERSION,
         "ai_suggestion": suggestion_enabled(),
+        "auth_mode": auth_mode(),
     }
 
 
 @router.get("/api/whoami", response_model=WhoamiOut)
-def whoami(owner: str = Depends(get_owner)) -> dict[str, str]:
+def whoami(
+    request: Request,
+    owner: str = Depends(get_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, str | None]:
     """Who the server thinks you are, and how it decided.
 
-    Deliberately the one user-scoped route that touches no database: when a
+    Deliberately the one user-scoped route that touches no database (accounts
+    mode aside, where identity itself lives in one): when a
     friend reports "it says I'm not signed in", this separates a Tailscale
     identity problem (401 here) from an app problem (200 here, trouble
     elsewhere) in a single request.
     """
-    return {"owner": owner, "auth_mode": auth_mode()}
+    mode = auth_mode()
+    email = current_account(request, db).email if mode == "accounts" else None
+    return {"owner": owner, "auth_mode": mode, "email": email}

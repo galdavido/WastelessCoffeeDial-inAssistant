@@ -15,6 +15,7 @@ import os
 import unittest
 import uuid
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
@@ -119,6 +120,69 @@ class DatabaseTestCase(unittest.TestCase):
         """The JSON body of a 200, or a failure that shows what came back."""
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+
+class AccountsTestCase(DatabaseTestCase):
+    """Runs every request in ``accounts`` mode. Codes land in ``self.mail``."""
+
+    def setUp(self) -> None:
+        env = {
+            "WCDA_AUTH_SECRET": "test-secret-" * 4,
+            "WCDA_MAIL_DAILY_CAP": "1000",
+        }
+        settings = patch.dict(os.environ, env)
+        settings.start()
+        self.addCleanup(settings.stop)
+        super().setUp()  # which puts the mode back afterwards
+        os.environ["WCDA_AUTH_MODE"] = "accounts"
+        self.mail: list[tuple[str, str, str]] = []
+
+        def catch(email: str, code: str, purpose: str) -> None:
+            self.mail.append((email, code, purpose))
+
+        mailer = patch("core.auth_codes.send_code", catch)
+        mailer.start()
+        self.addCleanup(mailer.stop)
+        # The limits count what earlier tests sent, too.
+        self.sql("DELETE FROM auth_challenges")
+
+    def sql(self, statement: str, **values: Any) -> Any:
+        """Run one statement; the rows, for a SELECT."""
+        from database.database import SessionLocal
+
+        with SessionLocal() as db:
+            result = db.execute(text(statement), values)
+            rows = result.all() if statement.startswith("SELECT") else None
+            db.commit()
+            return rows
+
+    def age_codes(self, minutes: float) -> None:
+        """Pretend every code so far was sent this much earlier."""
+        self.sql(
+            "UPDATE auth_challenges SET "
+            "created_at = created_at - make_interval(secs => :s), "
+            "expires_at = expires_at - make_interval(secs => :s)",
+            s=minutes * 60,
+        )
+
+    def browser(self) -> TestClient:
+        from core.web_server import app
+
+        # https, or the client would never send a Secure cookie back.
+        return TestClient(app, base_url="https://testserver")
+
+    def new_email(self) -> str:
+        return f"tester-{uuid.uuid4().hex[:10]}@example.com"
+
+    def sign_in(self, email: str | None = None) -> TestClient:
+        self.age_codes(2)
+        browser = self.browser()
+        sent = self.ok(
+            browser.post("/api/auth/code", json={"email": email or self.new_email()})
+        )
+        body = {"challenge_id": sent["challenge_id"], "code": self.mail[-1][1]}
+        self.ok(browser.post("/api/auth/verify", json=body))
+        return browser
 
 
 class Seeded:

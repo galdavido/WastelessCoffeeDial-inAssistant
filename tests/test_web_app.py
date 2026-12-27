@@ -342,7 +342,9 @@ class TestRequestIdentity(unittest.TestCase):
         os.environ["WCDA_SINGLE_USER"] = "owner"
         response = client.get("/api/whoami")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"owner": "owner", "auth_mode": "single"})
+        self.assertEqual(
+            response.json(), {"owner": "owner", "auth_mode": "single", "email": None}
+        )
 
     def test_whoami_reports_the_tailscale_identity(self) -> None:
         os.environ["WCDA_AUTH_MODE"] = "tailscale"
@@ -351,7 +353,8 @@ class TestRequestIdentity(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            response.json(), {"owner": "friend@example.com", "auth_mode": "tailscale"}
+            response.json(),
+            {"owner": "friend@example.com", "auth_mode": "tailscale", "email": None},
         )
 
     def test_whoami_is_401_without_an_identity(self) -> None:

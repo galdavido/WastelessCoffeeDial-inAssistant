@@ -4,15 +4,16 @@
 * recipe   -- scan a bag, get a recipe, log the shot you pulled
 * coffees  -- the library of coffees and each one's shot history
 * gear     -- equipment, setups and settings
+* account  -- signing in with an e-mailed code (accounts mode only)
 """
 
 from __future__ import annotations
 
 from fastapi import FastAPI
 
-from . import coffees, gear, meta, recipe
+from . import account, coffees, gear, meta, recipe
 
 
 def register_routes(app: FastAPI) -> None:
-    for module in (meta, recipe, coffees, gear):
+    for module in (meta, recipe, coffees, gear, account):
         app.include_router(module.router)

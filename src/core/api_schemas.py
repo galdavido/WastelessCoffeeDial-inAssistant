@@ -395,13 +395,22 @@ class DoseSavedOut(_Strict):
 # --- Meta -------------------------------------------------------------------
 
 
+class CodeSentOut(_Strict):
+    # Sent back with the code, which works only together with it.
+    challenge_id: str
+
+
 class VersionOut(_Strict):
     asset_version: int | None
     engine_version: str
     # Whether the experimental AI card is switched on here.
     ai_suggestion: bool
+    # So a signed-out page knows whether it can offer to sign in.
+    auth_mode: str
 
 
 class WhoamiOut(_Strict):
     owner: str
     auth_mode: str
+    # Only in accounts mode.
+    email: str | None
