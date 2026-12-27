@@ -156,6 +156,7 @@ function openDialog(id) {
   const overlay = $(id);
   if (!overlay) return;
   overlay.classList.remove('hidden');
+  if (id !== 'report-dialog') noteEvent('screen', id);
   const body = overlay.querySelector('.dialog-body');
   if (body) body.scrollTop = 0;
   syncModalScrollLock();
@@ -169,13 +170,83 @@ function closeDialog(id) {
 }
 
 let _toastTimer = null;
-function showToast(msg, duration = 2800) {
+function showToast(msg, duration = 2800, button = null) {
   const t = $('toast');
   t.textContent = msg;
+  if (button) t.append(button);
+  t.classList.toggle('has-action', Boolean(button));
   t.classList.remove('hidden');
   if (_toastTimer) clearTimeout(_toastTimer);
   _toastTimer = setTimeout(() => t.classList.add('hidden'), duration);
 }
+
+function hideToast() {
+  clearTimeout(_toastTimer);
+  $('toast').classList.add('hidden');
+}
+
+/* Something failed: say so, and where reports are taken, offer to report it. */
+function showError(msg) {
+  noteEvent('error', msg);
+  // Not over the sign-in screen, which the form would open underneath.
+  if (!reportsEnabled || signInWait) return showToast(msg);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'toast-action';
+  button.textContent = 'Report';
+  button.addEventListener('click', openReport);
+  showToast(msg, 8000, button);
+}
+
+/* ── What happened lately, for a bug report ─────────────────────────────── */
+/* Stays on this device unless a report is sent, and the form shows all of it
+   first. In sessionStorage, because reloading is the first thing people do. */
+const EVENTS = 'wcda-events';
+const MAX_EVENTS = 20;
+let recentEvents = { owner: null, list: [] };
+try {
+  recentEvents = JSON.parse(sessionStorage.getItem(EVENTS)) ?? recentEvents;
+} catch {
+  // Storage is off or damaged: start with none.
+}
+
+function storeEvents() {
+  try {
+    sessionStorage.setItem(EVENTS, JSON.stringify(recentEvents));
+  } catch {
+    // Storage is off: they last until the page is reloaded.
+  }
+}
+
+/* By whole characters, so that an emoji is never cut in half. */
+function clip(text, length) {
+  return Array.from(String(text).replaceAll('\0', '')).slice(0, length).join('');
+}
+
+function noteEvent(kind, text) {
+  recentEvents.list.push({ at: new Date().toISOString(), kind, text: clip(text, 300) });
+  recentEvents.list = recentEvents.list.slice(-MAX_EVENTS);
+  storeEvents();
+}
+
+function clearEvents() {
+  recentEvents = { owner: null, list: [] };
+  storeEvents();
+}
+
+/* What an earlier account did in this tab is not this one's to send. */
+function eventsBelongTo(owner) {
+  if (recentEvents.owner && recentEvents.owner !== owner) clearEvents();
+  recentEvents.owner = owner;
+  storeEvents();
+}
+
+window.addEventListener('error', (e) => {
+  if (e.message) noteEvent('error', `${e.message} (${(e.filename ?? '').split('/').at(-1)}:${e.lineno})`);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  noteEvent('error', e.reason?.message ?? e.reason);
+});
 
 function getApiErrorMessage(payload, fallback) {
   if (!payload) return fallback;
@@ -207,6 +278,220 @@ function getApiErrorMessage(payload, fallback) {
   return fallback;
 }
 
+/* ── Signing in (accounts mode only) ────────────────────────────────────── */
+let authMode = null;
+/* Whose data this page has been showing, and whether it has shown any. */
+let accountEmail = null;
+let accountOwner = null;
+let usedAccount = false;
+let signInWait = null;
+let signInDone = null;
+let signInsSoFar = 0;
+/* The code on its way: { id, email, sentAt }. Kept across reloads, because a
+   phone may drop the app while its owner is in the mail app reading the code.
+   It is no use to anyone without that code. */
+const PENDING_CODE = 'wcda-pending-code';
+const CODE_LIFETIME_MS = 10 * 60_000;
+const RESEND_AFTER_MS = 60_000;
+let pendingCode = null;
+
+function rememberCode(pending) {
+  pendingCode = pending;
+  try {
+    if (pending) localStorage.setItem(PENDING_CODE, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_CODE);
+  } catch {
+    // Storage is off: the code still works until the page is reloaded.
+  }
+}
+
+function recallCode() {
+  try {
+    pendingCode ??= JSON.parse(localStorage.getItem(PENDING_CODE));
+  } catch {
+    pendingCode = null;
+  }
+  const age = Date.now() - (pendingCode?.sentAt ?? 0);
+  if (!(age >= 0 && age < CODE_LIFETIME_MS)) rememberCode(null);
+  return pendingCode;
+}
+
+async function requestCode(email) {
+  const data = await authPost('code', { email });
+  rememberCode({ id: data.challenge_id, email, sentAt: Date.now() });
+}
+
+function showCodeStep() {
+  $('signin-sent-to').textContent = pendingCode.email;
+  showSignInStep('code');
+  countDownResend();
+  $('signin-code').focus();
+}
+let resendTimer = null;
+
+async function getAuthMode() {
+  if (!authMode) {
+    try {
+      const res = await fetch('/api/version', { cache: 'no-store' });
+      authMode = (await res.json()).auth_mode ?? null;
+    } catch {
+      // Offline. Ask again next time rather than remembering a guess.
+    }
+  }
+  return authMode;
+}
+
+/* Every API call goes through here. When a session has ended it asks the user
+   to sign in and then sends the same request again, so a shot that was being
+   saved is saved. In the other modes it is plain fetch. */
+async function apiFetch(path, options) {
+  const signInsBefore = signInsSoFar;
+  // Says whose page this is, so the server can refuse it if another tab has
+  // signed in as somebody else since.
+  const sent = accountOwner
+    ? { ...options, headers: { 'X-WCDA-Account': accountOwner, ...options?.headers } }
+    : options;
+  // Without its query, which can hold what somebody typed.
+  const what = `${options?.method ?? 'GET'} ${path.split('?')[0]}`;
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(path, sent);
+  } catch (err) {
+    noteEvent('request', `${what} no answer`);
+    throw err;
+  }
+  const errorCode = res.ok ? '' : ` [${res.headers.get('X-Request-ID') ?? '-'}]`;
+  noteEvent('request', `${what} ${res.status} ${Date.now() - started} ms${errorCode}`);
+  if (res.ok) usedAccount = true;
+  if (res.status !== 401 || (await getAuthMode()) !== 'accounts') return res;
+  // Someone may have signed in while this answer was on its way.
+  if (signInsBefore === signInsSoFar) await signIn();
+  return apiFetch(path, options);
+}
+
+/* One sign-in, however many requests are waiting for it. */
+function signIn() {
+  signInWait ??= new Promise((resolve) => {
+    signInDone = resolve;
+    showSignInStep('email');
+    $('signin-email').value = accountEmail ?? '';
+    showSignInLayer(true);
+    if (recallCode()) showCodeStep();
+    else $('signin-email').focus();
+  });
+  return signInWait;
+}
+
+/* The app stays as it was underneath, out of reach of taps and the keyboard. */
+function showSignInLayer(open) {
+  $('signin').classList.toggle('hidden', !open);
+  for (const el of document.body.children) {
+    if (el.id !== 'signin' && el.id !== 'toast') el.inert = open;
+  }
+}
+
+function showSignInStep(step) {
+  $('signin-email-form').hidden = step !== 'email';
+  $('signin-code-form').hidden = step !== 'code';
+  $('signin-email-error').textContent = '';
+  $('signin-code-error').textContent = '';
+  $('signin-code').value = '';
+}
+
+async function authPost(name, body) {
+  const res = await fetch('/api/auth/' + name, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+  return data;
+}
+
+/* Run one step of a form: one tap at a time, and errors beside the field. */
+async function runStep(button, errorEl, action) {
+  if (button.disabled) return;
+  button.disabled = true;
+  errorEl.textContent = '';
+  try {
+    await action();
+  } catch (err) {
+    errorEl.textContent = err instanceof TypeError
+      ? 'No connection. Try again.'
+      : err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function countDownResend() {
+  clearInterval(resendTimer);
+  const button = $('btn-signin-resend');
+  const until = pendingCode.sentAt + RESEND_AFTER_MS;
+  const tick = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    button.disabled = left > 0;
+    button.textContent = left > 0
+      ? `Send again (${left} s)`
+      : 'Send again';
+    if (left <= 0) clearInterval(resendTimer);
+  };
+  resendTimer = setInterval(tick, 1000);
+  tick();
+}
+
+on('signin-email-form', 'submit', (event) => {
+  event.preventDefault();
+  const email = $('signin-email').value.trim().toLowerCase();
+  runStep($('btn-signin-send'), $('signin-email-error'), async () => {
+    const recent = recallCode();
+    // Back to the code that is already on its way, if it only just left.
+    if (recent?.email !== email || Date.now() - recent.sentAt >= RESEND_AFTER_MS) {
+      await requestCode(email);
+    }
+    showCodeStep();
+  });
+});
+
+on('signin-code-form', 'submit', (event) => {
+  event.preventDefault();
+  const { id, email } = pendingCode;
+  runStep($('btn-signin-verify'), $('signin-code-error'), async () => {
+    await authPost('verify', { challenge_id: id, code: $('signin-code').value });
+    rememberCode(null);
+    rememberOwner(null);  // until the server says who this is
+    if (usedAccount && email !== accountEmail) {
+      // Another person's page. What is half-entered on it is not theirs to
+      // save, so start over instead of sending the waiting requests again.
+      location.reload();
+      return;
+    }
+    accountEmail = email;
+    signInsSoFar += 1;
+    clearInterval(resendTimer);
+    showSignInLayer(false);
+    signInWait = null;
+    signInDone();
+  });
+});
+
+on('btn-signin-resend', 'click', () => {
+  const { email } = pendingCode;
+  runStep($('btn-signin-resend'), $('signin-code-error'), async () => {
+    await requestCode(email);
+    showToast('Sent again. Use the code in the newest e-mail.');
+  }).then(() => {
+    if (!$('signin-code-error').textContent) countDownResend();
+  });
+});
+
+on('btn-signin-change', 'click', () => {
+  showSignInStep('email');
+  $('signin-email').focus();
+});
+
 /* ── Tab navigation ─────────────────────────────────────────────────────── */
 const TAB_LOADERS = {
   'tab-home': () => loadRecents(),
@@ -224,6 +509,7 @@ function showTab(id, { push = true } = {}) {
     b.classList.toggle('active', b.dataset.tab === id);
   });
   currentTab = id;
+  noteEvent('screen', id);
   (TAB_LOADERS[id] || (() => {}))();
   // Give the back gesture something to pop; without this it exits the app.
   if (push && history.state?.tab !== id) history.pushState({ tab: id }, '');
@@ -277,7 +563,7 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
     : { coffee_data: currentCoffeeData, dose_g: dose ?? null, explain };
 
   try {
-    const res = await fetch('/api/recommendation', {
+    const res = await apiFetch('/api/recommendation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -289,7 +575,7 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
     renderRecipe(data);
     return true;
   } catch (err) {
-    if (!silent) showToast('❌ ' + (err.message || 'Could not update recipe'));
+    if (!silent) showError('❌ ' + (err.message || 'Could not update recipe'));
     return false;
   }
 }
@@ -398,7 +684,7 @@ async function loadHistory(beanId) {
   const section = $('dial-in-history');
   if (!beanId) { if (section) section.hidden = true; return; }
   try {
-    const res = await fetch(`/api/beans/${beanId}/shots?limit=5`);
+    const res = await apiFetch(`/api/beans/${beanId}/shots?limit=5`);
     const data = await res.json();
     if (!res.ok) throw new Error('history unavailable');
     renderHistory(data.shots || []);
@@ -446,7 +732,7 @@ async function analyzeFile(file) {
   form.append('file', file);
 
   try {
-    const res = await fetch('/api/analyze', { method: 'POST', body: form });
+    const res = await apiFetch('/api/analyze', { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Analysis failed'));
 
@@ -463,7 +749,7 @@ async function analyzeFile(file) {
     clearCoffee();
     showPanel('recipe-empty');
     showTab('tab-home');
-    showToast('❌ ' + (err.message || 'Something went wrong'));
+    showError('❌ ' + (err.message || 'Something went wrong'));
   }
 }
 
@@ -582,7 +868,7 @@ async function loadRecents() {
   list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
 
   try {
-    const response = await fetch('/api/logs?limit=20');
+    const response = await apiFetch('/api/logs?limit=20');
     const data = await response.json();
     if (!response.ok) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
 
@@ -732,7 +1018,7 @@ async function saveRecordFromForm() {
   try {
     const url = editingBeanId ? `/api/logs/${editingBeanId}` : '/api/logs/manual';
     const method = editingBeanId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -744,7 +1030,7 @@ async function saveRecordFromForm() {
     await loadRecents();
     showToast('Record saved');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save record'));
+    showError('❌ ' + (err.message || 'Could not save record'));
   }
 }
 
@@ -754,7 +1040,7 @@ async function deleteRecord(entry) {
   if (!window.confirm(`Delete ${entry.roaster} ${entry.bean_name}?`)) return;
 
   try {
-    const res = await fetch(`/api/logs/${beanId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/logs/${beanId}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Delete failed'));
     // If the deleted coffee is the one on the bench, take it off.
@@ -765,7 +1051,7 @@ async function deleteRecord(entry) {
     await loadRecents();
     showToast('Record deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete record'));
+    showError('❌ ' + (err.message || 'Could not delete record'));
   }
 }
 
@@ -1055,7 +1341,7 @@ async function askAi() {
   ask.textContent = 'Thinking…';
   $('ai-status').textContent = 'Reading your shots and similar roasts. This can take up to 45 seconds.';
   try {
-    const res = await fetch('/api/ai-suggestion', {
+    const res = await apiFetch('/api/ai-suggestion', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(currentBeanId
@@ -1192,7 +1478,7 @@ async function openFitView() {
 
   try {
     const query = currentBeanId ? `?bean_id=${encodeURIComponent(currentBeanId)}` : '';
-    const res = await fetch(`/api/fit${query}`);
+    const res = await apiFetch(`/api/fit${query}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     renderFit(await res.json());
   } catch (err) {
@@ -2076,6 +2362,7 @@ function openShotWizard() {
   Object.entries(dialSpecs()).forEach(([name, spec]) => drawDial(name, spec));
   // Shown first: a tape inside a hidden overlay cannot be scrolled into place.
   $('shot-wizard').classList.remove('hidden');
+  noteEvent('screen', 'shot-wizard');
   showWizStep(1);
   document.body.classList.add('modal-open');
   acquireWakeLock();
@@ -2190,7 +2477,7 @@ async function saveFeedback(worked) {
   if (num(worked?.brew_temp_c) !== null) lastBrewTempC = worked.brew_temp_c;
 
   try {
-    const res = await fetch('/api/feedback', {
+    const res = await apiFetch('/api/feedback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2245,11 +2532,299 @@ async function saveFeedback(worked) {
         : 'Every measured shot sharpens the next recommendation.';
     }
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save'));
+    showError('❌ ' + (err.message || 'Could not save'));
   } finally {
     if (next) { next.disabled = false; next.textContent = nextLabel; }
   }
 }
+
+/* ── Reporting a problem (accounts mode only) ───────────────────────────── */
+let reportsEnabled = false;
+/* What the open form will send, fixed when it opened: { id, details }, and
+   whose report it is. */
+let reportDraft = null;
+let reportOwner = null;
+let reportTried = null;
+let reportSending = false;
+let reportFiles = [];
+const MAX_SCREENSHOTS = 3;
+const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
+const SCREENSHOT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/* Who used the app last, so that a page opened without a connection knows
+   whose report it is keeping. */
+const REPORT_OWNER = 'wcda-report-owner';
+
+function lastOwner() {
+  try {
+    return localStorage.getItem(REPORT_OWNER);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOwner(owner) {
+  try {
+    if (owner) localStorage.setItem(REPORT_OWNER, owner);
+    else localStorage.removeItem(REPORT_OWNER);
+  } catch {
+    // Storage is off: reports are not kept while offline.
+  }
+}
+
+function setReporting(enabled) {
+  reportsEnabled = enabled;
+  if ($('report-group')) $('report-group').hidden = !enabled;
+}
+
+/* For someone who cannot sign in, and so cannot reach the form. */
+function showContact(address) {
+  const link = $('signin-contact');
+  if (!link) return;
+  link.hidden = !address;
+  if (!address) return;
+  const body = `\n\n---\nApp v${BUNDLE_VERSION}\n${navigator.userAgent}`;
+  link.href = `mailto:${address}?subject=${encodeURIComponent("Barista AI: can't sign in")}`
+    + `&body=${encodeURIComponent(body)}`;
+}
+
+function reportDetails() {
+  const whole = (value) => (Number.isInteger(value) ? value : null);
+  const wizardOpen = !$('shot-wizard').classList.contains('hidden');
+  return {
+    app_version: BUNDLE_VERSION,
+    server_version: serverAssetVersion,
+    engine_version: engineVersion,
+    user_agent: clip(navigator.userAgent, 500),
+    screen_size: `${window.innerWidth}x${window.innerHeight}`,
+    language: clip(navigator.language ?? '', 100),
+    installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    online: navigator.onLine,
+    screen: wizardOpen ? `shot-wizard step ${wizStep}` : currentTab,
+    dialog: [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1)?.id ?? null,
+    bean_id: whole(currentBeanId),
+    recommendation_id: whole(currentRecommendationId),
+    events: [...recentEvents.list],
+  };
+}
+
+/* What was typed or picked stays if the form is closed without sending. */
+function openReport() {
+  hideToast();
+  if (reportSending) {
+    openDialog('report-dialog');  // the one still on its way
+    return;
+  }
+  reportOwner = accountOwner ?? lastOwner();
+  if (reportOwner) eventsBelongTo(reportOwner);
+  reportTried = null;
+  reportDraft = { id: crypto.randomUUID(), details: reportDetails() };
+  $('report-details').textContent = JSON.stringify(reportDraft.details, null, 2);
+  $('report-more').open = false;
+  $('report-reply').textContent = accountEmail
+    ? `We can answer you at ${accountEmail}.`
+    : 'We can answer you at the address you sign in with.';
+  $('report-error').textContent = '';
+  openDialog('report-dialog');
+}
+
+function renderReportFiles() {
+  const list = $('report-shots');
+  list.replaceChildren(...reportFiles.map((file, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'report-shot';
+    button.setAttribute('aria-label', `Remove screenshot ${i + 1}`);
+    const img = document.createElement('img');
+    img.alt = '';
+    // A data: URL, because the CSP allows no blob: pictures.
+    const reader = new FileReader();
+    reader.onload = () => { img.src = reader.result; };
+    reader.readAsDataURL(file);
+    button.append(img);
+    button.addEventListener('click', () => {
+      reportFiles = reportFiles.filter((f) => f !== file);
+      renderReportFiles();
+    });
+    return button;
+  }));
+  $('btn-report-add').hidden = reportFiles.length >= MAX_SCREENSHOTS;
+}
+
+function postReport(owner, report, files) {
+  const body = new FormData();
+  body.append('report', JSON.stringify(report));
+  files.forEach((file, i) => body.append('screenshots', file, `screenshot-${i + 1}`));
+  // Refused if somebody else has signed in here since it was written.
+  const headers = owner ? { 'X-WCDA-Account': owner } : {};
+  return apiFetch('/api/reports', { method: 'POST', body, headers });
+}
+
+/* Reports that could not be sent yet, screenshots included, by their id. */
+function keptReports(mode, action) {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open('wcda-reports', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('reports', { keyPath: 'id' });
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const work = db.transaction('reports', mode);
+      const request = action(work.objectStore('reports'));
+      work.oncomplete = () => { db.close(); resolve(request.result); };
+      work.onabort = () => { db.close(); reject(work.error); };
+    };
+  });
+}
+
+/* Copies the pictures: the phone may move or delete the originals. */
+async function keepReport(owner, report, files) {
+  const pictures = await Promise.all(files.map(async (file) => (
+    { type: file.type, data: await file.arrayBuffer() }
+  )));
+  await keptReports('readwrite', (store) => store.put({ id: report.id, owner, report, pictures }));
+}
+
+function dropReport(id) {
+  return keptReports('readwrite', (store) => store.delete(id));
+}
+
+let sendingReports = false;
+
+/* Only this account's: another person's wait until they are back. */
+async function sendWaitingReports() {
+  if (sendingReports || !reportsEnabled || !accountOwner) return;
+  sendingReports = true;
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    for (const { id, owner, report, pictures } of kept) {
+      if (owner !== accountOwner) continue;
+      if (reportSending && id === reportDraft.id) continue;  // on its way already
+      const files = pictures.map(({ type, data }) => new Blob([data], { type }));
+      const refused = (res) => [400, 413, 422].includes(res.status);
+      let res = await postReport(owner, report, files);
+      const withoutPictures = refused(res) && files.length > 0;
+      // The words matter more than a picture the server cannot read.
+      if (withoutPictures) res = await postReport(owner, report, []);
+      if (res.ok) {
+        await dropReport(id);
+        showToast(withoutPictures
+          ? 'Your saved report was sent, but its screenshots could not be read.'
+          : 'Your saved report was sent.', 6000);
+      } else if (refused(res) && !$('report-text').value) {
+        // It would be refused every time, so hand it back instead.
+        openReport();
+        $('report-text').value = report.text;
+        $('report-error').textContent = 'This saved report could not be sent. Please send it again.';
+        await dropReport(id);
+        break;
+      }
+    }
+  } catch {
+    // Still no connection, or no storage: next time.
+  } finally {
+    sendingReports = false;
+  }
+}
+
+async function forgetReports(owner) {
+  try {
+    const kept = await keptReports('readonly', (store) => store.getAll());
+    await Promise.all(kept.filter((r) => r.owner === owner).map((r) => dropReport(r.id)));
+  } catch {
+    // Without storage there are none.
+  }
+}
+
+window.addEventListener('online', () => {
+  if (accountOwner) sendWaitingReports();
+  else if (reportsEnabled) loadVersion();  // which finds out who this is, then sends
+});
+
+function reportDone(message) {
+  $('report-text').value = '';
+  reportFiles = [];
+  renderReportFiles();
+  closeDialog('report-dialog');
+  showToast(message, 4000);
+}
+
+on('btn-report', 'click', openReport);
+on('btn-report-cancel', 'click', () => closeDialog('report-dialog'));
+on('btn-report-add', 'click', () => $('report-files').click());
+on('report-files', 'change', (event) => {
+  const picked = [...event.target.files];
+  // Checked here too, because a report kept offline cannot ask again.
+  const good = picked.filter((file) => (
+    SCREENSHOT_TYPES.includes(file.type) && file.size <= MAX_SCREENSHOT_BYTES
+  ));
+  reportFiles = [...reportFiles, ...good].slice(0, MAX_SCREENSHOTS);
+  event.target.value = '';  // so that the same picture can be picked again
+  $('report-error').textContent = good.length === picked.length
+    ? ''
+    : 'Screenshots must be JPEG, PNG or WebP pictures of at most 8 MB.';
+  renderReportFiles();
+});
+
+/* Kept on the phone before it is sent, not after sending fails: while it waits
+   for a sign-in code or a slow upload, the phone may drop the app. */
+async function sendReport() {
+  const text = $('report-text').value;
+  if (!text.trim()) {
+    $('report-text').focus();
+    throw new Error('Say what happened first.');
+  }
+  const owner = reportOwner;
+  const files = reportFiles;
+  // Changed after a send whose fate is unknown: a new report, or the server
+  // would take it for the old one and drop the change.
+  if (reportTried && (reportTried.text !== text || reportTried.files !== files)) {
+    reportDraft.id = crypto.randomUUID();
+  }
+  reportTried = { text, files };
+  const report = { ...reportDraft, text };
+  let kept = false;
+  if (owner) {
+    kept = await keepReport(owner, report, files).then(() => true, () => false);
+  }
+
+  let res = null;
+  try {
+    res = await postReport(owner, report, files);
+  } catch {
+    // No connection.
+  }
+  const later = !res || res.status >= 500 || res.status === 409;
+  if (later && !kept) {
+    throw new Error(res ? 'Something went wrong. Try again.' : 'No connection. Try again.');
+  }
+  if (!later && kept) await dropReport(report.id).catch(() => {});
+  if (res?.status === 409) {
+    reportDone('Another account is signed in here now. Your report waits until you are back.');
+  } else if (later) {
+    reportDone(res
+      ? 'It could not be sent now. The app will try again later.'
+      : 'No connection. Your report will be sent when you are back online.');
+  } else if (res.ok) {
+    reportDone('Thanks, your report was sent.');
+  } else {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+  }
+}
+
+on('btn-report-send', 'click', () => {
+  if (reportSending) return;
+  const button = $('btn-report-send');
+  const fields = $('report-dialog').querySelector('.dialog-body');
+  reportSending = true;
+  fields.inert = true;
+  button.textContent = 'Sending…';
+  runStep(button, $('report-error'), sendReport).finally(() => {
+    reportSending = false;
+    fields.inert = false;
+    button.textContent = 'Send';
+  });
+});
 
 /* ── Settings ───────────────────────────────────────────────────────────── */
 // Who the server says we are. Only meaningful on the shared instance, so the
@@ -2258,22 +2833,104 @@ async function loadAccount() {
   const group = $('account-group');
   if (!group) return;
   try {
-    const res = await fetch('/api/whoami');
+    const res = await apiFetch('/api/whoami');
     if (!res.ok) return;
     const data = await res.json();
-    if (data.auth_mode !== 'tailscale' || !data.owner) return;
-    $('account-owner').textContent = data.owner;
+    if (data.auth_mode === 'single' || !data.owner) return;
+    if (data.auth_mode === 'accounts') {
+      accountEmail = data.email;
+      accountOwner = data.owner;
+      eventsBelongTo(accountOwner);
+      if (reportsEnabled) rememberOwner(accountOwner);
+      sendWaitingReports();
+    }
+    $('account-owner').textContent = data.email ?? data.owner;
+    // Signing out, downloading and deleting exist in accounts mode only.
+    $('account-actions').hidden = data.auth_mode !== 'accounts';
     group.hidden = false;
   } catch {
     // Non-fatal: the rest of Settings is still usable without it.
   }
 }
 
+on('btn-export', 'click', async () => {
+  try {
+    // Asks to sign in first if need be: a plain link would save the refusal.
+    if (!(await apiFetch('/api/whoami')).ok) throw new Error();
+    $('export-link').click();
+  } catch {
+    showError('❌ Could not download your data');
+  }
+});
+
+on('btn-sign-out', 'click', async () => {
+  try {
+    await authPost('sign-out', {});
+    clearEvents();
+    rememberOwner(null);
+    location.reload();
+  } catch {
+    showError('❌ Could not sign out. Try again.');
+  }
+});
+
+/* Deleting the account: say what goes, mail a code, then do it. */
+let deleteChallenge = null;
+
+function syncDeleteButton() {
+  const button = $('btn-delete-confirm');
+  const typed = $('delete-code').value.trim() !== '';
+  button.textContent = deleteChallenge && typed ? 'Delete everything' : 'E-mail me a code';
+  button.classList.toggle('btn-danger', Boolean(deleteChallenge && typed));
+  // Once the code is on its way, there is nothing to press until it is typed.
+  button.hidden = Boolean(deleteChallenge) && !typed;
+  $('delete-code-field').hidden = !deleteChallenge;
+}
+
+on('btn-delete-account', 'click', () => {
+  deleteChallenge = null;
+  $('delete-code').value = '';
+  $('delete-error').textContent = '';
+  syncDeleteButton();
+  openDialog('delete-account-dialog');
+});
+on('btn-delete-export', 'click', () => $('btn-export').click());
+on('btn-close-delete', 'click', () => closeDialog('delete-account-dialog'));
+on('delete-code', 'input', () => {
+  $('delete-error').textContent = '';
+  syncDeleteButton();
+});
+
+on('btn-delete-confirm', 'click', () => {
+  runStep($('btn-delete-confirm'), $('delete-error'), async () => {
+    const sending = !deleteChallenge;
+    const res = sending
+      ? await apiFetch('/api/account/delete-code', { method: 'POST' })
+      : await apiFetch('/api/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge_id: deleteChallenge, code: $('delete-code').value }),
+      });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+    if (!sending) {
+      clearEvents();
+      rememberOwner(null);
+      await forgetReports(accountOwner);
+      location.reload();
+      return;
+    }
+    deleteChallenge = data.challenge_id;
+    syncDeleteButton();
+    $('delete-code').focus();
+  });
+});
+
 async function loadSettings() {
   try {
     const [eqRes, setRes] = await Promise.all([
-      fetch('/api/equipment'),
-      fetch('/api/settings'),
+      apiFetch('/api/equipment'),
+      apiFetch('/api/settings'),
     ]);
     const eq  = await eqRes.json();
     const set = await setRes.json();
@@ -2285,7 +2942,7 @@ async function loadSettings() {
 
     $('dose-input').value = set.dose_g ?? '';
   } catch {
-    showToast('⚠️ Could not load settings');
+    showError('⚠️ Could not load settings');
   }
 }
 
@@ -2294,7 +2951,7 @@ async function loadSetups() {
   if (!select) return;
 
   try {
-    const res = await fetch('/api/setups');
+    const res = await apiFetch('/api/setups');
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load setups'));
 
@@ -2317,7 +2974,7 @@ async function loadSetups() {
 
     renderSetupManagerList(activeId);
   } catch (err) {
-    showToast('⚠️ ' + (err.message || 'Could not load setups'));
+    showError('⚠️ ' + (err.message || 'Could not load setups'));
   }
 }
 
@@ -2331,7 +2988,7 @@ function labelForType(type) {
 
 async function loadEquipmentLibrary() {
   try {
-    const res = await fetch('/api/equipment/library');
+    const res = await apiFetch('/api/equipment/library');
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load equipment'));
 
@@ -2344,7 +3001,7 @@ async function loadEquipmentLibrary() {
     renderEquipmentList();
     renderEquipmentSummary();
   } catch (err) {
-    showToast('⚠️ ' + (err.message || 'Could not load equipment'));
+    showError('⚠️ ' + (err.message || 'Could not load equipment'));
   }
 }
 
@@ -2527,7 +3184,7 @@ async function selectSetup(setupId) {
   if (parsed === activeSetupId) { closeDialog('setup-switch-dialog'); return; }
 
   try {
-    const res = await fetch('/api/setups/active', {
+    const res = await apiFetch('/api/setups/active', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ setup_id: parsed }),
@@ -2549,7 +3206,7 @@ async function selectSetup(setupId) {
     }
     showToast(`Now on ${activeSetupName || 'the new setup'}`);
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not switch setup'));
+    showError('❌ ' + (err.message || 'Could not switch setup'));
   }
 }
 
@@ -2662,7 +3319,7 @@ async function saveSetupFromForm() {
   try {
     const url = setupEditingId ? `/api/setups/${setupEditingId}` : '/api/setups';
     const method = setupEditingId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2676,7 +3333,7 @@ async function saveSetupFromForm() {
     await Promise.all([loadSetups(), loadSettings()]);
     showToast('Setup saved');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save setup'));
+    showError('❌ ' + (err.message || 'Could not save setup'));
   }
 }
 
@@ -2709,7 +3366,7 @@ async function saveEquipmentFromForm() {
       ? `/api/equipment/library/${equipmentEditingId}`
       : '/api/equipment/library';
     const method = equipmentEditingId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2721,7 +3378,7 @@ async function saveEquipmentFromForm() {
     await Promise.all([loadEquipmentLibrary(), loadSetups(), loadSettings()]);
     showToast(isEdit ? 'Equipment updated' : 'Equipment saved');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not save equipment'));
+    showError('❌ ' + (err.message || 'Could not save equipment'));
   }
 }
 
@@ -2730,7 +3387,7 @@ async function deleteEquipment(item) {
   if (!window.confirm(`Delete equipment "${item.brand} ${item.model}"?`)) return;
 
   try {
-    const res = await fetch(`/api/equipment/library/${item.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/equipment/library/${item.id}`, { method: 'DELETE' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete equipment'));
 
@@ -2738,7 +3395,7 @@ async function deleteEquipment(item) {
     await Promise.all([loadEquipmentLibrary(), loadSetups(), loadSettings()]);
     showToast('Equipment deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete equipment'));
+    showError('❌ ' + (err.message || 'Could not delete equipment'));
   }
 }
 
@@ -2747,14 +3404,14 @@ async function deleteSetup(setup) {
   if (!window.confirm(`Delete setup "${setup.name}"?`)) return;
 
   try {
-    const res = await fetch(`/api/setups/${setup.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/setups/${setup.id}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete setup'));
 
     await Promise.all([loadSetups(), loadSettings()]);
     showToast('Setup deleted');
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Could not delete setup'));
+    showError('❌ ' + (err.message || 'Could not delete setup'));
   }
 }
 
@@ -2768,7 +3425,7 @@ on('btn-save-dose', 'click', async () => {
 
 async function putJson(url, body, successMsg) {
   try {
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -2779,7 +3436,7 @@ async function putJson(url, body, successMsg) {
     }
     showToast('' + successMsg);
   } catch (err) {
-    showToast('❌ ' + (err.message || 'Request failed'));
+    showError('❌ ' + (err.message || 'Request failed'));
   }
 }
 
@@ -2813,8 +3470,9 @@ document.querySelectorAll('.dialog-overlay').forEach(overlay => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
-  const open = document.querySelector('.dialog-overlay:not(.hidden)');
+  if (event.key !== 'Escape' || signInWait) return;
+  // The last one is the one on top: the report form can open over another.
+  const open = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
   if (open) dismissDialog(open.id);
 });
 
@@ -2832,6 +3490,12 @@ async function loadVersion() {
     const data = await res.json();
     serverAssetVersion = data.asset_version ?? null;
     engineVersion = data.engine_version ?? null;
+    authMode = data.auth_mode ?? null;
+    // Early, so a page knows whose it is before a session can end on it.
+    if (authMode === 'accounts') loadAccount();
+    $('scan-notice').hidden = authMode !== 'accounts';
+    setReporting(data.bug_reports === true);
+    showContact(data.contact_email);
     aiEnabled = data.ai_suggestion === true;
     soundEnabled = data.sound_timer === true;
     if ($('ai-card')) $('ai-card').hidden = !aiEnabled;
@@ -2845,6 +3509,8 @@ async function loadVersion() {
     }
   } catch {
     // Offline: keep showing the honest local number rather than guessing.
+    // Somebody remembered here means that this server takes reports.
+    if (lastOwner()) setReporting(true);
   }
 }
 

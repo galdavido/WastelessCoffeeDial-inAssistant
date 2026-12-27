@@ -270,6 +270,8 @@ UPDATE brew_setups     SET owner = '<login>' WHERE owner = 'owner';
 UPDATE recommendations SET owner = '<login>' WHERE owner = 'owner';
 UPDATE app_settings    SET owner = '<login>' WHERE owner = 'owner';
 UPDATE equipment       SET owner = '<login>' WHERE owner = 'owner';
+UPDATE uploads         SET owner = '<login>' WHERE owner = 'owner';
+UPDATE bug_reports     SET owner = '<login>' WHERE owner = 'owner';
 COMMIT;
 SQL
 ```

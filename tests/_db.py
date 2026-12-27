@@ -15,15 +15,23 @@ import os
 import unittest
 import uuid
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 _ready: bool | None = None
 
 # Hosts and ports that belong to the live stacks (dev owns 5434; ``db`` is a
 # live stack's service name inside the compose network).
-_LIVE_HOSTS = {"wcda-dev-db", "wcda-prod-db-1", "db"}
+_LIVE_HOSTS = {
+    "wcda-dev-db",
+    "wcda-prod-db-1",
+    "wcda-accounts-db",
+    "wcda-invited-db",
+    "db",
+}
 _LIVE_PORTS = {5434}
 
 
@@ -120,6 +128,74 @@ class DatabaseTestCase(unittest.TestCase):
         return response.json()
 
 
+class AccountsTestCase(DatabaseTestCase):
+    """Runs every request in ``accounts`` mode. Codes land in ``self.mail``."""
+
+    def setUp(self) -> None:
+        env = {
+            "WCDA_AUTH_SECRET": "test-secret-" * 4,
+            "WCDA_MAIL_DAILY_CAP": "1000",
+            "WCDA_INVITED_EMAILS": "*",
+        }
+        settings = patch.dict(os.environ, env)
+        settings.start()
+        self.addCleanup(settings.stop)
+        super().setUp()  # which puts the mode back afterwards
+        os.environ["WCDA_AUTH_MODE"] = "accounts"
+        self.mail: list[tuple[str, str, str]] = []
+
+        def catch(email: str, code: str, purpose: str) -> None:
+            self.mail.append((email, code, purpose))
+
+        mailer = patch("core.auth_codes.send_code", catch)
+        mailer.start()
+        self.addCleanup(mailer.stop)
+        # Or a sweep would start minutes later, in the middle of another test.
+        sweep = patch("core.routes.account.sweep_soon")
+        self.sweep_soon = sweep.start()
+        self.addCleanup(sweep.stop)
+        # The limits count what earlier tests sent, too.
+        self.sql("DELETE FROM auth_challenges")
+
+    def sql(self, statement: str, **values: Any) -> Any:
+        """Run one statement; the rows, for a SELECT."""
+        from database.database import SessionLocal
+
+        with SessionLocal() as db:
+            result = db.execute(text(statement), values)
+            rows = result.all() if statement.startswith("SELECT") else None
+            db.commit()
+            return rows
+
+    def age_codes(self, minutes: float) -> None:
+        """Pretend every code so far was sent this much earlier."""
+        self.sql(
+            "UPDATE auth_challenges SET "
+            "created_at = created_at - make_interval(secs => :s), "
+            "expires_at = expires_at - make_interval(secs => :s)",
+            s=minutes * 60,
+        )
+
+    def browser(self) -> TestClient:
+        from core.web_server import app
+
+        # https, or the client would never send a Secure cookie back.
+        return TestClient(app, base_url="https://testserver")
+
+    def new_email(self) -> str:
+        return f"tester-{uuid.uuid4().hex[:10]}@example.com"
+
+    def sign_in(self, email: str | None = None) -> TestClient:
+        self.age_codes(2)
+        browser = self.browser()
+        sent = self.ok(
+            browser.post("/api/auth/code", json={"email": email or self.new_email()})
+        )
+        body = {"challenge_id": sent["challenge_id"], "code": self.mail[-1][1]}
+        self.ok(browser.post("/api/auth/verify", json=body))
+        return browser
+
+
 class Seeded:
     """Rows written straight to the database for one fresh owner.
 
@@ -197,3 +273,48 @@ class Seeded:
             db.add(row)
             db.commit()
             return int(row.id)
+
+
+@unittest.skipUnless(os.getenv("DATABASE_URL"), "needs DATABASE_URL")
+class MigrationTestCase(unittest.TestCase):
+    """Migrates a database of its own, created and dropped around each test,
+    so the shared test database stays at head."""
+
+    def setUp(self) -> None:
+        self.original = os.environ["DATABASE_URL"]
+        refuse_live_database(self.original)
+        self.name = f"wcda_mig_{uuid.uuid4().hex[:8]}"
+        server = make_url(self.original)
+        self.admin = create_engine(server, isolation_level="AUTOCOMMIT")
+        with self.admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{self.name}"'))
+        self.url = server.set(database=self.name)
+        os.environ["DATABASE_URL"] = self.url.render_as_string(hide_password=False)
+        self.engine = create_engine(self.url)
+
+    def tearDown(self) -> None:
+        os.environ["DATABASE_URL"] = self.original
+        self.engine.dispose()
+        with self.admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{self.name}"'))
+        self.admin.dispose()
+
+    def migrate(self, direction: str, revision: str) -> None:
+        from alembic import command
+
+        from core.db_bootstrap import (
+            _alembic_config,  # pyright: ignore[reportPrivateUsage]
+        )
+
+        getattr(command, direction)(_alembic_config(), revision)
+
+    def columns(self, table: str) -> dict[str, bool]:
+        return {
+            c["name"]: c["nullable"] for c in inspect(self.engine).get_columns(table)
+        }
+
+    def version(self) -> str:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()

@@ -12,6 +12,7 @@ from database.models import Bean, BrewSetup, DialInLog, Recommendation
 from .beans import match_bean, transient_bean
 from .parsing import parse_grind_clicks
 from .setups import get_default_dose_g
+from .uploads import owns_upload
 from .web_schemas import FeedbackRequest, LogDetailsInput
 
 
@@ -203,7 +204,9 @@ def save_shot(
     grind_clicks = parse_grind_clicks(grind_setting)
     # The wizard's timer measures tenths; the column is whole seconds.
     time_s = None if body.time_s is None else round(body.time_s)
-    image_name = body.image_name or body.coffee_data.get("image_name")
+    image_name = os.path.basename(
+        str(body.image_name or body.coffee_data.get("image_name") or "")
+    )
 
     proposals = _proposals(
         db, owner, bean, (body.recommendation_id, body.ai_recommendation_id)
@@ -241,7 +244,7 @@ def save_shot(
             taste_axis=body.taste_axis,
             astringent=body.astringent,
         ),
-        image_path=os.path.basename(str(image_name)) if image_name else None,
+        image_path=image_name if owns_upload(db, owner, image_name) else None,
     )
     db.add(log)
     db.commit()

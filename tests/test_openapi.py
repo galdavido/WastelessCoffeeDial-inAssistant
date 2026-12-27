@@ -18,8 +18,11 @@ from core.openapi_export import SCHEMA_PATH, render
 from core.routes.common import STATIC_DIR
 from core.web_server import app
 
-# Serves a file, not JSON, so it has no response model to describe.
-_FILE_ROUTES = {("get", "/api/log-images/{image_name}")}
+# These serve a file, not JSON, so they have no response model to describe.
+_FILE_ROUTES = {
+    ("get", "/api/log-images/{image_name}"),
+    ("get", "/api/account/export"),
+}
 
 
 class TestTheContract(unittest.TestCase):
