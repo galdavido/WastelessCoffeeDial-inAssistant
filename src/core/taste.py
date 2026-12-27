@@ -17,6 +17,7 @@ from datetime import timedelta
 from .brewing import (
     ShotRecord,
     TasteReading,
+    brew_ratio,
     prep_comparable,
     recipe_ratio,
     taste_offset,
@@ -38,6 +39,22 @@ class Estimate:
 # --------------------------------------------------------------------------
 
 
+def _same_ratio(a: ShotRecord, b: ShotRecord) -> bool:
+    """Close as measured, or meant as the same ratio.
+
+    Either is enough: meaning alone would split 37.8 g from 38 g, where one is
+    still read as 1:2 and the other is not.
+    """
+    tolerance = value_of("recipe_ratio_tolerance")
+    return any(
+        x is not None and y is not None and abs(x - y) <= tolerance
+        for x, y in (
+            (brew_ratio(a), brew_ratio(b)),
+            (recipe_ratio(a), recipe_ratio(b)),
+        )
+    )
+
+
 def same_recipe(a: ShotRecord, b: ShotRecord, near: float = 0.0) -> bool:
     """Whether two shots are repeats of one recipe, so their tastes pool.
 
@@ -49,13 +66,7 @@ def same_recipe(a: ShotRecord, b: ShotRecord, near: float = 0.0) -> bool:
     """
     if a is b:
         return True
-    ratio_a, ratio_b = recipe_ratio(a), recipe_ratio(b)
-    if (
-        a.grind_clicks is None
-        or b.grind_clicks is None
-        or ratio_a is None
-        or ratio_b is None
-    ):
+    if a.grind_clicks is None or b.grind_clicks is None:
         return False
     if (
         a.brew_temp_c is not None
@@ -70,7 +81,7 @@ def same_recipe(a: ShotRecord, b: ShotRecord, near: float = 0.0) -> bool:
             or abs(a.grind_clicks - b.grind_clicks) < near
         )
         and abs(a.dose_g - b.dose_g) < value_of("dose_pair_min_diff_g")
-        and abs(ratio_a - ratio_b) <= value_of("recipe_ratio_tolerance")
+        and _same_ratio(a, b)
         and prep_comparable(a, b)
     )
 

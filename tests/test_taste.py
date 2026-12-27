@@ -46,6 +46,10 @@ class TestSameRecipe(unittest.TestCase):
         self.assertFalse(same_recipe(shot(yield_g=36.0), shot(yield_g=41.4)))
         self.assertFalse(same_recipe(shot(yield_g=36.0), shot(yield_g=32.4)))
 
+    def test_a_fraction_of_a_gram_never_splits_a_recipe(self) -> None:
+        """37.8 g counts as 1:2 and 38 g does not, yet they are one recipe."""
+        self.assertTrue(same_recipe(shot(yield_g=37.8), shot(yield_g=38.0)))
+
     def test_one_degree_is_another_recipe_and_an_unknown_one_is_not(self) -> None:
         at_93 = shot(brew_temp_c=93.0)
         self.assertFalse(same_recipe(at_93, shot(brew_temp_c=94.0)))
