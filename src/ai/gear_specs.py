@@ -233,21 +233,22 @@ _TOPICS: dict[Kind, re.Pattern[str]] = {
     "grinder": re.compile(r"micron|[µμ]m|click|\bstep|setting|burr|dial|conical"),
     "espresso_machine": re.compile(r"°|celsius|temperature|basket|portafilter"),
 }
-# What the model is asked to quote, and how the prompt describes it.
+# What the model is asked to quote, and how the prompt describes it. No example
+# values: it repeats them when a page says nothing.
 _QUESTIONS: dict[Kind, dict[str, str]] = {
     "grinder": {
-        "dial_range": "the whole range of its dial, for example 'settings 0 to 40'",
-        "microns_per_click": "how far one click moves the burrs, for example "
-        "'8 microns per click'",
-        "burrs": "the shape of its burrs, for example 'conical burrs'",
+        "dial_range": "the first and the last setting of its dial, as in "
+        "'settings N to N'",
+        "microns_per_click": "how far one click moves the burrs, as in "
+        "'N microns per click'",
+        "burrs": "the phrase that gives the shape of its burrs",
     },
     "espresso_machine": {
-        "basket": "how many grams its double basket holds, for example "
-        "'double basket: 18 g'",
-        "brew_temperature": "the range of its brew temperature in Celsius, for "
-        "example 'brew temperature 90-96 °C'",
-        "temperature_setting": "that the user can set the brew temperature, for "
-        "example 'adjustable brew temperature'",
+        "basket": "how many grams its double basket holds, as in 'double basket: N g'",
+        "brew_temperature": "the range of its brew temperature in Celsius, as in "
+        "'brew temperature N-N °C'",
+        "temperature_setting": "the phrase that says the user can set the brew "
+        "temperature",
     },
 }
 

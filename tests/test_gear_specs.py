@@ -181,6 +181,13 @@ class TestLookingUp(unittest.TestCase):
         )
         self.assertEqual(found, {})
 
+    def test_the_prompt_offers_no_value_to_repeat(self) -> None:
+        """Asked about a page that did not say, the model gave the prompt's own
+        examples back, and a common one could be on the page by chance."""
+        for kind, questions in gear_specs._QUESTIONS.items():  # pyright: ignore[reportPrivateUsage]
+            for question in questions.values():
+                self.assertNotRegex(question, r"\d|conical|flat", kind)
+
     def test_a_page_the_model_says_is_a_variant_is_dropped(self) -> None:
         page = Page("https://shop.com/x", "Baratza Encore ESP", "Conical burrs.")
         found = self._look_up(
