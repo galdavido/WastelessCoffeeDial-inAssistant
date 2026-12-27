@@ -195,7 +195,7 @@ src/
     auth.py, db_bootstrap.py, db_session.py, web_server.py
     admin_*.py the dev-only usage dashboard
   database/    models and engine
-  web/static/  index.html, app.js, style.css, sw.js, admin.*
+  web/static/  index.html, app.js, sound.js, style.css, sw.js, admin.*
 migrations/    Alembic
 tests/         pytest; _sim.py is the physics simulator the engine tests use,
                _fixtures.py the shared K6 grinder and 18 g machine, _db.py

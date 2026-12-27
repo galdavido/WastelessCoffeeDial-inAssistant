@@ -2792,12 +2792,17 @@
           "engine_version": {
             "title": "Engine Version",
             "type": "string"
+          },
+          "sound_timer": {
+            "title": "Sound Timer",
+            "type": "boolean"
           }
         },
         "required": [
           "asset_version",
           "engine_version",
           "ai_suggestion",
+          "sound_timer",
           "auth_mode",
           "bug_reports",
           "contact_email"

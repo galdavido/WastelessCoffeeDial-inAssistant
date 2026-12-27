@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=64" />
+  <link rel="stylesheet" href="/static/style.css?v=66" />
 </head>
 <body>
   <div id="app">
@@ -549,6 +549,18 @@
           <button class="btn btn-sm btn-ghost" id="btn-timer-skip" type="button">Skip to the pull</button>
           <button class="btn btn-sm btn-ghost" id="btn-timer-reset" type="button">Reset</button>
         </div>
+        <!-- Experimental: sound.js times the pump by ear, beside the taps. -->
+        <div class="sound-panel" id="sound-panel" hidden>
+          <label class="field field-inline">
+            <input type="checkbox" id="sound-on" />
+            <span class="field-label">Listen to the machine too</span>
+          </label>
+          <p class="dialog-hint" id="sound-status" role="status"></p>
+          <div class="timer-tools">
+            <button class="btn btn-sm btn-ghost" id="btn-sound-teach" type="button">Teach it the pump</button>
+            <button class="btn btn-sm btn-ghost" id="btn-sound-compare" type="button">Compare</button>
+          </div>
+        </div>
       </section>
 
       <!-- Step 3 — what came out, and how it tasted -->
@@ -824,6 +836,47 @@
     </div>
   </div>
 
+  <!-- Teaching the sound timer what this machine's pump sounds like -->
+  <div class="dialog-overlay hidden" id="sound-teach-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Teach it the pump</h3>
+        <p class="dialog-sub">The sound is analysed on this phone and never recorded or sent.</p>
+      </div>
+      <div class="dialog-body">
+        <p id="sound-teach-text" role="status"></p>
+        <p class="sound-live" id="sound-teach-live"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-sound-record" type="button">Record the quiet</button>
+        <button class="btn btn-ghost" id="btn-sound-teach-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dialog-overlay hidden" id="sound-compare-dialog">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3 class="dialog-title">Taps against sound</h3>
+        <p class="dialog-sub" id="sound-summary"></p>
+      </div>
+      <div class="dialog-body">
+        <table class="sound-table" id="sound-table">
+          <thead>
+            <tr><td></td><th colspan="3" scope="colgroup">Pre-infusion (s)</th><th colspan="3" scope="colgroup">Shot (s)</th></tr>
+            <tr><td></td><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th><th scope="col">Tap</th><th scope="col">Sound</th><th scope="col">Gap</th></tr>
+          </thead>
+          <tbody id="sound-rows"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="btn-sound-copy" type="button">Copy the measurements</button>
+        <button class="btn btn-ghost" id="btn-sound-clear" type="button">Start over</button>
+        <button class="btn btn-ghost" id="btn-sound-compare-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Last, so that it opens above whatever dialog the problem is in. -->
   <div class="dialog-overlay hidden" id="report-dialog">
     <div class="dialog-card">
@@ -852,6 +905,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=64"></script>
+  <script src="/static/sound.js?v=66"></script>
+  <script src="/static/app.js?v=66"></script>
 </body>
 </html>

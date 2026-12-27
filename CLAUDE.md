@@ -63,7 +63,7 @@ The tree is in README's "Project layout"; what it does not say:
   the model fallback chain, the time budgets and the shared `json_config()`.
 - `src/database/` — SQLAlchemy 2.0 models + engine (the one place `.env` is
   loaded).
-- `src/web/static/` — the PWA: `index.html`, `app.js`, `style.css`, `sw.js`.
+- `src/web/static/` — the PWA: `index.html`, `app.js`, `sound.js`, `style.css`, `sw.js`.
 - `migrations/` — Alembic. `tests/` — pytest; the support files beside the
   tests are `_sim.py` (physics simulator, a test fixture), `_fixtures.py` (the
   shared K6 grinder and 18 g basket machine) and `_db.py` (real-Postgres test
@@ -240,6 +240,10 @@ The commands are in README's "Tests and checks".
   what was set; if the card was not asked for, the AI is asked after the save, from
   the facts as they were before the shot (`inputs_json.shown = false`).
   `wcda-backtest` tallies both.
+- **The sound timer only watches** (`static/sound.js`, `WCDA_SOUND_TIMER`, dev
+  only). It hears the pump go on-off-on-off and times it beside the taps; the taps
+  are what is logged. Audio, the learned spectrum and the comparisons stay in the
+  phone's `localStorage`. The flag also opens `microphone` in Permissions-Policy.
 - **The nightly bean lookup never overwrites and never trusts the model**
   (`core/bean_lookup.py`, `ai/web_lookup.py`; dev only, `WCDA_BEAN_LOOKUP`). It
   fills only an unknown roast level or process. The local model points at a
