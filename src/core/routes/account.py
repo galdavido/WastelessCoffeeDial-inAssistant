@@ -41,6 +41,14 @@ router = APIRouter(dependencies=[Depends(accounts_only)])
 _COOKIE_MAX_AGE_S = 400 * 24 * 3600
 
 
+def _wait_message(seconds: int) -> str:
+    if seconds <= 60:
+        return f"We have just sent a code. You can ask for another in {seconds} s."
+    minutes = -(-seconds // 60)
+    wait = f"{minutes} minutes" if minutes <= 90 else f"{-(-minutes // 60)} hours"
+    return f"Too many codes were asked for. Try again in {wait}."
+
+
 def _send(db: Session, request: Request, email: str, purpose: Purpose) -> str:
     # The peer address only. Behind a proxy, uvicorn fills it in from the
     # proxy it is told to trust; a header read here could be made up.
@@ -50,7 +58,7 @@ def _send(db: Session, request: Request, email: str, purpose: Purpose) -> str:
     except TooManyCodes as exc:
         raise HTTPException(
             status_code=429,
-            detail="Too many codes were asked for. Wait a little and try again.",
+            detail=_wait_message(exc.retry_after_s),
             headers={"Retry-After": str(exc.retry_after_s)},
         ) from exc
     except MailError as exc:

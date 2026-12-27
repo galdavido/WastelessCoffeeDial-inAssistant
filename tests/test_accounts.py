@@ -168,6 +168,12 @@ class TestLimits(CodeTestCase):
         self.assertEqual(len(self.mail), 1)
         self.assertEqual(self.redeem(challenge, code), self.email)
 
+    def test_a_used_code_does_not_make_the_next_device_wait(self) -> None:
+        for _ in range(5):
+            self.assertEqual(self.redeem(*self.issue()), self.email)
+        # But it still counts towards the hour.
+        self.assertGreater(self.refused(), 60)
+
     def test_two_taps_at_once_send_one_mail(self) -> None:
         def tap(_: int) -> bool:
             try:
@@ -255,6 +261,16 @@ class TestSignIn(AccountsTestCase):
         soon = browser.post("/api/auth/code", json=body)
         self.assertEqual(soon.status_code, 429)
         self.assertGreater(int(soon.headers["Retry-After"]), 0)
+        self.assertRegex(
+            soon.json()["detail"],
+            r"^We have just sent a code\. You can ask for another in \d+ s\.$",
+        )
+        with patch("core.auth_codes.PER_EMAIL_HOUR", 1):
+            later = browser.post("/api/auth/code", json=body)
+        self.assertRegex(
+            later.json()["detail"],
+            r"^Too many codes were asked for\. Try again in \d+ minutes\.$",
+        )
 
         for attempt in (
             {"challenge_id": challenge, "code": "nope"},

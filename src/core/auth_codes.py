@@ -13,7 +13,7 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, delete, func, select, true, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from database.models import AuthChallenge
@@ -57,9 +57,16 @@ def _network(ip: str | None) -> str:
 
 def _enforce_limits(db: Session, email: str, ip_hash: str, now: datetime) -> None:
     # Under its digest too, where a deleted account leaves its codes.
-    by_email = AuthChallenge.email.in_([email, _digest("email", email)])
+    forgotten = _digest("email", email)
+    by_email = AuthChallenge.email.in_([email, forgotten])
+    # A code that was used reached its owner, who may be signing in on a second
+    # device. A deleted account's codes are all marked used, so those still count.
+    waiting = or_(
+        AuthChallenge.email == forgotten,
+        and_(AuthChallenge.email == email, AuthChallenge.used_at.is_(None)),
+    )
     limits: tuple[tuple[ColumnElement[bool], timedelta, int], ...] = (
-        (by_email, timedelta(minutes=1), PER_EMAIL_MINUTE),
+        (waiting, timedelta(minutes=1), PER_EMAIL_MINUTE),
         (by_email, timedelta(hours=1), PER_EMAIL_HOUR),
         (AuthChallenge.ip_hash == ip_hash, timedelta(hours=1), PER_IP_HOUR),
         (true(), timedelta(days=1), mail_daily_cap()),
