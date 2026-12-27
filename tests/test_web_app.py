@@ -100,6 +100,13 @@ class TestWebAppWiring(unittest.TestCase):
         ):
             self.assertEqual(html.count(f'id="{element}"'), 1, element)
 
+    def test_the_search_reports_to_a_screen_reader(self) -> None:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('id="btn-look-up"'), 1)
+        status = re.search(r'<[^>]*id="look-up-status"[^>]*>', html)
+        assert status is not None
+        self.assertIn('aria-live="polite"', status.group())
+
     def test_every_element_the_script_asks_for_exists(self) -> None:
         """on() and $() pass over a missing id in silence."""
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")

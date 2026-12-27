@@ -941,6 +941,12 @@ select.input { background-image: none; }
 }
 
 
+/* Where a looked-up value came from, under its field. */
+.field-source { font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.field-source a { color: var(--accent); }
+.look-up { display: flex; flex-direction: column; gap: 8px; }
+#look-up-status:empty { display: none; }
+
 /* ── Version chip ───────────────────────────────────────────────────────── */
 /* Sits at the right of the header on every screen: the only way to tell a
    freshly deployed bundle from a cached one without guessing. */

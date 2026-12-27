@@ -754,6 +754,9 @@ on('btn-fit-view', 'click', () => openFitView());
 on('btn-close-fit', 'click', () => closeDialog('fit-dialog'));
 fitBindProbe();
 on('btn-save-equipment', 'click', () => saveEquipmentFromForm());
+on('btn-look-up', 'click', () => lookUpDetails());
+['brand', 'model'].forEach((name) => on(`equipment-form-${name}`, 'input', () => forgetLookUp()));
+on('equipment-form-temp-controllable', 'change', () => { heatTouched = true; });
 on('btn-delete-equipment', 'click', () => deleteEquipment());
 on('btn-close-equipment', 'click', () => closeDialog('equipment-dialog'));
 
@@ -2699,7 +2702,150 @@ function openEquipmentForm(type, item = null) {
   $('equipment-grinder-caps').hidden = type !== 'grinder';
   $('equipment-machine-caps').hidden = type === 'grinder';
   $('btn-delete-equipment').hidden = !item;
+  resetLookUp();
   openDialog('equipment-dialog');
+}
+
+/* ── Looking a product up ───────────────────────────────────────────────── */
+/* The server searches the web with its own small model, which takes a minute or
+   two. The answer only fills blanks; the user reads it over and saves. */
+const LOOK_UP_POLL_MS = 3000;
+const LOOK_UP_TRIES = 5;     // a locked phone drops its connection for a while
+const MAX_SOURCE_CHARS = 2000;
+const LOOK_UP_FIELDS = 4;    // how many values are searched for, of either type
+let lookUpToken = 0;         // an answer to anything but the latest is dropped
+let lookedUp = new Map();    // {input id: the value the search put there}
+let heatTouched = false;     // an unticked box does not say whether it was left so
+
+const looksUpStatus = (text) => { $('look-up-status').textContent = text; };
+
+function syncLookUpButton(searching = false) {
+  $('btn-look-up').disabled = searching
+    || !$('equipment-form-brand').value.trim() || !$('equipment-form-model').value.trim();
+}
+
+function resetLookUp() {
+  lookUpToken += 1;
+  lookedUp = new Map();
+  heatTouched = false;
+  document.querySelectorAll('.field-source').forEach((note) => note.remove());
+  looksUpStatus('');
+  $('look-up').hidden = !currentGear.can_look_up;
+  syncLookUpButton();
+}
+
+/* Another name is another product: what was found for the last one goes, unless
+   the user has changed it since. */
+function forgetLookUp() {
+  lookedUp.forEach((value, id) => {
+    const input = $(id);
+    if (input.type === 'checkbox') input.checked = heatTouched ? input.checked : false;
+    else if (input.value === value) input.value = '';
+  });
+  const touched = heatTouched;
+  resetLookUp();
+  heatTouched = touched;
+}
+
+function sourceNote(answer) {
+  const note = document.createElement('span');
+  note.className = 'field-source';
+  let url = null;
+  try {
+    url = new URL(answer.source_url);
+  } catch {
+    // Shown without a link.
+  }
+  if (url && /^https?:$/.test(url.protocol)) {
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = url.hostname.replace(/^www\./, '');
+    note.append('From ', link);
+  }
+  if (answer.single_source) note.append(note.hasChildNodes() ? ' · ' : '', 'one site only, please check');
+  return note;
+}
+
+function fillLookedUp(answers) {
+  const sources = new Set();
+  answers.forEach((answer) => {
+    const heat = answer.field === 'temp_controllable';
+    const id = heat ? 'equipment-form-temp-controllable' : CAP_FIELDS[answer.field];
+    const input = $(id);
+    if (!input || (heat ? heatTouched || input.checked : input.value.trim() !== '')) return;
+    if (heat) input.checked = true;
+    else input.value = String(answer.value);
+    lookedUp.set(id, input.value);
+    const note = sourceNote(answer);
+    input.closest('.field').append(note);
+    // Once the user changes it, it is no longer what that page says.
+    input.addEventListener('input', () => note.remove(), { once: true });
+    sources.add(answer.source_url);
+  });
+  const source = $('equipment-form-spec-source');
+  if (sources.size && !source.value.trim()) {
+    const urls = [...sources];
+    while (urls.join(' ').length > MAX_SOURCE_CHARS) urls.pop();
+    source.value = urls.join(' ');
+    lookedUp.set(source.id, source.value);
+  }
+}
+
+async function pollLookUp(id) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await apiFetch(`/api/gear/lookup/${id}`);
+    } catch (err) {
+      if (tries === LOOK_UP_TRIES) throw err;
+      await new Promise((resolve) => { setTimeout(resolve, LOOK_UP_POLL_MS); });
+    }
+  }
+}
+
+async function lookUpDetails() {
+  lookUpToken += 1;
+  const token = lookUpToken;
+  const stale = () => token !== lookUpToken || $('equipment-dialog').classList.contains('hidden');
+  syncLookUpButton(true);
+  looksUpStatus('Searching… about 1–2 minutes');
+
+  try {
+    let res = await apiFetch('/api/gear/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: equipmentFormType,
+        brand: $('equipment-form-brand').value.trim(),
+        model: $('equipment-form-model').value.trim(),
+      }),
+    });
+    for (;;) {
+      const data = await res.json().catch(() => ({}));
+      if (stale()) return;
+      if (res.status === 429 || res.status === 400) {
+        looksUpStatus(getApiErrorMessage(data, 'Try again later.'));
+        break;
+      }
+      if (!res.ok || data.status === 'failed') throw new Error('lookup failed');
+      if (data.status === 'done') {
+        fillLookedUp(data.values);
+        looksUpStatus(data.values.length
+          ? `Found ${data.values.length} of ${LOOK_UP_FIELDS}. Check them before saving.`
+          : "Nothing certain found. Leave blank what you don't know.");
+        break;
+      }
+      looksUpStatus(data.ahead ? `In line, ${data.ahead} ahead` : 'Searching… about 1–2 minutes');
+      await new Promise((resolve) => { setTimeout(resolve, LOOK_UP_POLL_MS); });
+      if (stale()) return;
+      res = await pollLookUp(data.id);
+    }
+  } catch {
+    if (stale()) return;
+    looksUpStatus("The search isn't available now. You can fill it in yourself.");
+  }
+  syncLookUpButton();
 }
 
 async function saveEquipmentFromForm() {
