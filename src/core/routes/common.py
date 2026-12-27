@@ -12,6 +12,7 @@ from database.models import BrewSetup
 
 from ..auth import get_owner
 from ..db_session import get_db
+from ..request_id import request_id
 from ..setups import get_active_setup
 
 logger = logging.getLogger("wcda.routes")
@@ -28,5 +29,5 @@ def active_setup(
 
 def server_error(exc: Exception, action: str) -> HTTPException:
     """Log the real error server-side, return a generic message to the client."""
-    logger.exception("Error while %s: %s", action, exc)
+    logger.exception("[%s] Error while %s: %s", request_id(), action, exc)
     return HTTPException(status_code=500, detail=f"Could not {action}.")

@@ -17,6 +17,7 @@ from core.bean_lookup import start_nightly
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
 from core.housekeeping import start_housekeeping
 from core.mailer import warn_if_logging_codes
+from core.request_id import install_request_ids
 from core.routes import register_routes
 from core.routes.common import STATIC_DIR
 from database.database import engine
@@ -94,6 +95,7 @@ app = FastAPI(
     title="Wasteless Coffee Dial-in Assistant", lifespan=lifespan, openapi_url=None
 )
 app.add_middleware(SecurityHeadersMiddleware)
+install_request_ids(app)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 register_routes(app)
 
