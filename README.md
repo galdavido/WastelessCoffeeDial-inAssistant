@@ -17,7 +17,7 @@ step).
 
 1. `POST /api/analyze` reads the bag photo: `ai/vision.analyze_coffee_bag`.
 2. `POST /api/recommendation` calls `core/engine.recommend`, which pulls your
-   past shots on this setup (`retrieval.fetch_calibration_shots`)...
+   past shots on this grinder and machine (`retrieval.fetch_calibration_shots`)...
 3. ...fits the grinder's response to them (`calibration.fit_setup`)...
 4. ...corrects from this coffee's latest shot (`brewing.correct`) or, for a
    new coffee, solves the fit for the target (`brewing.clicks_for_target`),
@@ -61,6 +61,7 @@ cp .env.example .env    # then set POSTGRES_PASSWORD and GEMINI_API_KEY
 | `WCDA_VISION_BUDGET_S` | The same budget for bag-photo OCR, which has no fallback | `45` |
 | `LOG_LEVEL` | Python logging level | `INFO` |
 | `WCDA_BEAN_LOOKUP` | `1` looks up a missing roast level or process on the web every night, with the self-hosted SearXNG and Ollama of `compose.yaml`'s `lookup` profile (set `COMPOSE_PROFILES=lookup` too; needs an NVIDIA GPU). `WCDA_LOOKUP_HOUR`, `WCDA_LOOKUP_TZ` and `WCDA_LOOKUP_MODEL` tune it. By hand: `python -m core.bean_lookup --dry-run` | off |
+| `WCDA_GEAR_LOOKUP` | `1` offers "Look up the details" when adding a grinder or a machine, on the same two services. For another stack see "Looking gear up" | off |
 | `WCDA_ADMIN_DATABASE_URL`, `WCDA_ADMIN_TOKEN` | Dev only: the `/admin` usage dashboard over the prod database | unset |
 
 ## Run it
@@ -116,6 +117,19 @@ shots only), with each gap paired against the engine. The models need
 scikit-learn, which the web image does not carry, so run it from a venv with
 `pip install -e '.[dev,ml]'` and `DATABASE_URL` pointed at the database to
 read.
+
+### Looking gear up
+
+The dev stack runs the search engine and the local model (`COMPOSE_PROFILES=lookup`).
+Another stack borrows them through an overlay, with the dev stack up first:
+
+```bash
+docker compose -f compose.accounts.yaml -f compose.lookup.yaml up -d --build
+docker compose -f compose.prod.yaml -f compose.lookup.yaml --env-file .env up -d --build
+```
+
+A search takes a minute or two and they run one at a time. It only fills blank
+fields of the form, each with its source; nothing is saved until the user does.
 
 ## Database
 
@@ -177,12 +191,15 @@ src/
   ai/          vision.py (bag OCR), rationale.py (explanation), model_selection.py
                suggestion.py (experimental AI next shot, WCDA_AI_SUGGESTION)
                web_lookup.py (roast level and process from the web, no Gemini)
+               gear_specs.py (what a grinder or machine can do, likewise)
+               web_tools.py (search, pages and local model for both)
   core/
     routes/    meta, recipe, coffees, gear -- the HTTP API
     engine.py  one recommendation: retrieve, calibrate, correct, guard, explain
     brewing.py, calibration.py, next_step.py, retrieval.py   the deterministic engine
     ai_facts.py                                what the AI suggestion is told
     bean_lookup.py                             the nightly run of web_lookup
+    gear_lookup.py                             the queue of gear searches
     eval_harness.py, backtest_cli.py           measuring the engine
     parsing.py, beans.py, setups.py, shots.py  helpers behind the routes
     web_schemas.py, api_schemas.py             request and response models
@@ -206,7 +223,7 @@ docs/          science.md (every constant's source), tailscale-setup.md,
   That is only safe while the app is reachable solely through Serve, so prod
   binds to loopback. `single` mode has no identity at all and belongs on a
   trusted network only.
-- **Isolation.** Every coffee, shot, setup, recommendation and setting is
+- **Isolation.** Every coffee, shot, gear choice, recommendation and setting is
   scoped to its owner. Equipment is a shared catalogue: anyone can use an
   entry, but only whoever added it can change it, and the seeded entries are
   read-only.

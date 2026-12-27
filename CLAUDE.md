@@ -35,7 +35,7 @@ The tree is in README's "Project layout"; what it does not say:
 
 - `src/core/routes/` — one `APIRouter` per area: `meta` (shell, health,
   version, whoami), `account` (sign-in, export, deletion), `recipe` (scan, recommendation, feedback, photos),
-  `coffees` (library + shot history), `gear` (equipment, setups, settings).
+  `coffees` (library + shot history), `gear` (current grinder and machine, equipment, lookups, settings).
   `common.py` holds `STATIC_DIR` and the request-scoped `active_setup`
   dependency.
 - `src/core/` — `web_server.py` (entry), `web_schemas.py` (request models),
@@ -128,7 +128,7 @@ up are in README's "Run it".
   image under a live volume is risk for no gain. To confirm on the host: `\dx`
   and `\dt scraped_equipment` in `psql` should show neither.
 - Migrations are hand-written; **never autogenerate**.
-- **Equipment is shared but owned.** Everyone can pick any entry for a setup;
+- **Equipment is shared but owned.** Everyone can pick any entry to brew with;
   only `equipment.owner` may edit or delete it, and owner-NULL rows (the
   seeded hardware) are read-only. Migration 0007 backfilled owners — see
   `docs/tailscale-setup.md` for reassigning a row.
@@ -209,9 +209,7 @@ The commands are in README's "Tests and checks".
 ## Gotchas
 
 - **FastAPI matches routes in definition order.** Declare literal paths before
-  parameterised siblings — e.g. `PUT /api/setups/active` must come before
-  `PUT /api/setups/{setup_id}` in `routes/gear.py`, or `"active"` is parsed
-  as a setup id.
+  parameterised siblings, or the literal is parsed as an id.
 - **A bag photo has an owner in every mode** (`uploads`, migration 0015).
   `/api/log-images/` answers 404 to anyone else, and a shot can only attach
   the caller's own photo.
@@ -238,6 +236,18 @@ The commands are in README's "Tests and checks".
   roaster's own site or two agreeing shops must state it. `beans.looked_up` keeps
   the page. Gemini's `google_search` tool returned 429 on every model under this
   project's key (2026-12-27), which is why it is self-hosted.
+- **A `BrewSetup` row is a hidden pair, one grinder with one machine.** Users
+  choose the two (`PUT /api/gear`); `setups.choose_gear` finds or creates the
+  row. What the engine learns is keyed to it, so never edit a row's grinder in
+  place: its clicks would be read on another dial. No active pair is a 409 from
+  every recipe route, but a 409 can also mean "another account is signed in".
+- **The gear lookup offers, it never saves** (`core/gear_lookup.py`,
+  `ai/gear_specs.py`, `WCDA_GEAR_LOOKUP`). The local model points at a phrase;
+  `values_in` wants it on the page with the right unit beside the right word. A
+  new misreading goes into the table in `tests/test_gear_specs.py` first.
+- **`wcda-lookup` is the network other stacks reach SearXNG and Ollama on**
+  (`compose.lookup.yaml`). No database may join it (the bare-`db` trap above),
+  nor dev's `web`, which has no sign-in.
 - **Response models forbid unknown keys and require every field**, so a
   serializer key missing from its model in `api_schemas.py` is a 500
   (`ResponseValidationError` names the field), not a silently dropped field.
