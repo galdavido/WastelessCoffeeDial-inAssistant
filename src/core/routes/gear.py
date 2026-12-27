@@ -30,6 +30,7 @@ from ..setups import (
     serialize_setup,
     set_default_dose_g,
     set_setting,
+    visible_equipment,
 )
 from ..web_schemas import (
     DoseUpdate,
@@ -78,7 +79,7 @@ def _editable_equipment(db: Session, equipment_id: int, owner: str) -> Equipment
     bounds every recommendation made on it -- so only whoever added it may
     change it, and the shared baseline entries (no owner) are read-only.
     """
-    item = db.get(Equipment, equipment_id)
+    item = visible_equipment(db, owner).filter(Equipment.id == equipment_id).first()
     if item is None:
         raise HTTPException(status_code=404, detail="Equipment not found")
     if item.owner is None:
@@ -110,14 +111,16 @@ def _in_use(
     return False
 
 
-def _setup_equipment(db: Session, body: SetupInput) -> tuple[Equipment, Equipment]:
+def _setup_equipment(
+    db: Session, body: SetupInput, owner: str
+) -> tuple[Equipment, Equipment]:
     grinder = (
-        db.query(Equipment)
+        visible_equipment(db, owner)
         .filter(Equipment.id == body.grinder_id, Equipment.type == "grinder")
         .first()
     )
     machine = (
-        db.query(Equipment)
+        visible_equipment(db, owner)
         .filter(Equipment.id == body.machine_id, Equipment.type == "espresso_machine")
         .first()
     )
@@ -155,7 +158,7 @@ def get_equipment_library(
     owner: str = Depends(get_owner),
 ) -> dict[str, list[dict[str, Any]]]:
     items = (
-        db.query(Equipment)
+        visible_equipment(db, owner)
         .order_by(Equipment.type.asc(), Equipment.brand.asc(), Equipment.model.asc())
         .all()
     )
@@ -265,7 +268,7 @@ def create_setup(
     db: Session = Depends(get_db),
     owner: str = Depends(get_owner),
 ) -> dict[str, Any]:
-    grinder, machine = _setup_equipment(db, body)
+    grinder, machine = _setup_equipment(db, body, owner)
     try:
         setup = BrewSetup(
             owner=owner,
@@ -303,7 +306,7 @@ def update_setup(
     owner: str = Depends(get_owner),
 ) -> dict[str, Any]:
     setup = _owned_setup(db, setup_id, owner)
-    grinder, machine = _setup_equipment(db, body)
+    grinder, machine = _setup_equipment(db, body, owner)
     try:
         setup.name = as_non_empty_text(body.name)
         setup.grinder_id = grinder.id

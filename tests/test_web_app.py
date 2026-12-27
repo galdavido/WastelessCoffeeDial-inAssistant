@@ -11,9 +11,11 @@ import re
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from core.routes.common import STATIC_DIR
 from core.web_server import app
 
 client = TestClient(app)
@@ -69,6 +71,17 @@ class TestWebAppWiring(unittest.TestCase):
             response = client.get(path)
             self.assertEqual(response.status_code, 200, path)
             self.assertEqual(response.headers.get("Cache-Control"), "no-cache", path)
+
+    def test_api_calls_go_through_one_helper(self) -> None:
+        """apiFetch is what offers to sign in again when a session has ended.
+
+        Only what works signed out may call fetch itself.
+        """
+        script = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        bare = re.findall(r"(?<![\w.])fetch\(([^,)]*)", script)
+        allowed = {"'/api/version'", "'/api/auth/' + name", "path"}
+        self.assertEqual(set(bare), allowed)
+        self.assertEqual(bare.count("path"), 1, "only apiFetch passes a path on")
 
     def test_pages_carry_no_inline_styles(self) -> None:
         """The CSP is default-src 'self', so inline styles are silently dropped.
@@ -252,6 +265,80 @@ class TestRequestIdentity(unittest.TestCase):
             get_owner(self._request())
         self.assertEqual(ctx.exception.status_code, 401)
 
+    def test_an_unknown_mode_refuses_to_start(self) -> None:
+        """A typo used to mean `single`: one account shared by every visitor."""
+        from core.auth import check_auth_config
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with self.assertRaises(RuntimeError) as ctx:
+            check_auth_config()
+        for word in ("acounts", "single", "tailscale", "accounts"):
+            self.assertIn(word, str(ctx.exception))
+
+    def test_an_unknown_mode_is_nobody(self) -> None:
+        from fastapi import HTTPException
+
+        from core.auth import get_owner
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with self.assertRaises(HTTPException) as ctx:
+            get_owner(self._request())
+        self.assertEqual(ctx.exception.status_code, 500)
+
+    def test_unset_is_still_single(self) -> None:
+        from core.auth import check_auth_config, get_owner
+
+        os.environ.pop("WCDA_SINGLE_USER", None)
+        for value in (None, ""):
+            with self.subTest(value=value):
+                os.environ.pop("WCDA_AUTH_MODE", None)
+                if value is not None:
+                    os.environ["WCDA_AUTH_MODE"] = value
+                check_auth_config()
+                self.assertEqual(get_owner(self._request()), "owner")
+
+    def test_accounts_mode_needs_a_secret_and_mail(self) -> None:
+        from core.auth import check_auth_config
+
+        secret = {"WCDA_AUTH_SECRET": "s" * 32}
+        smtp = {"WCDA_SMTP_HOST": "mail.test", "WCDA_MAIL_FROM": "a@mail.test"}
+        good: tuple[dict[str, str], ...] = (
+            {**secret, "WCDA_MAIL": "log"},
+            {**secret, **smtp},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "50"},
+        )
+        bad: tuple[dict[str, str], ...] = (
+            {**smtp},
+            {"WCDA_AUTH_SECRET": "s" * 31, **smtp},
+            secret,
+            {**secret, "WCDA_SMTP_HOST": "mail.test"},
+            {**secret, "WCDA_MAIL_FROM": "a@mail.test"},
+            {**secret, **smtp, "WCDA_MAIL": "logg"},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "0"},
+            {**secret, **smtp, "WCDA_MAIL_DAILY_CAP": "many"},
+        )
+        for env in good:
+            with self.subTest(good=env), patch.dict(os.environ, env):
+                os.environ["WCDA_AUTH_MODE"] = "accounts"
+                check_auth_config()
+        for env in bad:
+            with self.subTest(bad=env), patch.dict(os.environ, env):
+                os.environ["WCDA_AUTH_MODE"] = "accounts"
+                with self.assertRaises(RuntimeError):
+                    check_auth_config()
+
+    def test_startup_checks_the_mode_before_touching_the_database(self) -> None:
+        from core.web_server import app
+
+        os.environ["WCDA_AUTH_MODE"] = "acounts"
+        with (
+            patch("core.web_server.run_migrations") as migrate,
+            self.assertRaises(RuntimeError),
+            TestClient(app),
+        ):
+            pass
+        migrate.assert_not_called()
+
     def test_user_scoped_route_is_401_without_an_identity_in_tailscale_mode(
         self,
     ) -> None:
@@ -267,7 +354,9 @@ class TestRequestIdentity(unittest.TestCase):
         os.environ["WCDA_SINGLE_USER"] = "owner"
         response = client.get("/api/whoami")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"owner": "owner", "auth_mode": "single"})
+        self.assertEqual(
+            response.json(), {"owner": "owner", "auth_mode": "single", "email": None}
+        )
 
     def test_whoami_reports_the_tailscale_identity(self) -> None:
         os.environ["WCDA_AUTH_MODE"] = "tailscale"
@@ -276,7 +365,8 @@ class TestRequestIdentity(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            response.json(), {"owner": "friend@example.com", "auth_mode": "tailscale"}
+            response.json(),
+            {"owner": "friend@example.com", "auth_mode": "tailscale", "email": None},
         )
 
     def test_whoami_is_401_without_an_identity(self) -> None:

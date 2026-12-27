@@ -505,6 +505,40 @@
         "title": "ClicksReasonOut",
         "type": "object"
       },
+      "CodeInput": {
+        "properties": {
+          "challenge_id": {
+            "maxLength": 64,
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 32,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "code"
+        ],
+        "title": "CodeInput",
+        "type": "object"
+      },
+      "CodeSentOut": {
+        "additionalProperties": false,
+        "properties": {
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id"
+        ],
+        "title": "CodeSentOut",
+        "type": "object"
+      },
       "CoffeeDataOut": {
         "additionalProperties": true,
         "description": "The coffee the recipe is for -- the one deliberately loose model.\n\n``POST /api/recommendation`` echoes back whatever ``coffee_data`` the client\nsent and bag OCR's keys are not fixed, so unknown keys are kept and the\nbean fields may be absent. Only the two keys the server always sets are\nrequired.",
@@ -763,6 +797,20 @@
           "dose_g"
         ],
         "title": "DoseUpdate",
+        "type": "object"
+      },
+      "EmailInput": {
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "EmailInput",
         "type": "object"
       },
       "EquipmentInput": {
@@ -2700,6 +2748,10 @@
             ],
             "title": "Asset Version"
           },
+          "auth_mode": {
+            "title": "Auth Mode",
+            "type": "string"
+          },
           "engine_version": {
             "title": "Engine Version",
             "type": "string"
@@ -2708,7 +2760,8 @@
         "required": [
           "asset_version",
           "engine_version",
-          "ai_suggestion"
+          "ai_suggestion",
+          "auth_mode"
         ],
         "title": "VersionOut",
         "type": "object"
@@ -2720,6 +2773,17 @@
             "title": "Auth Mode",
             "type": "string"
           },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "owner": {
             "title": "Owner",
             "type": "string"
@@ -2727,7 +2791,8 @@
         },
         "required": [
           "owner",
-          "auth_mode"
+          "auth_mode",
+          "email"
         ],
         "title": "WhoamiOut",
         "type": "object"
@@ -2740,6 +2805,76 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account": {
+      "delete": {
+        "description": "Delete the account and everything in it, at once and for good.",
+        "operationId": "remove_account_api_account_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Account"
+      }
+    },
+    "/api/account/delete-code": {
+      "post": {
+        "description": "Deleting asks for a new code, so that an unlocked phone is not enough.",
+        "operationId": "send_delete_code_api_account_delete_code_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Send Delete Code"
+      }
+    },
+    "/api/account/export": {
+      "get": {
+        "description": "Everything the account has, as a ZIP: data.json and the bag photos.",
+        "operationId": "export_account_api_account_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Account"
+      }
+    },
     "/api/ai-suggestion": {
       "post": {
         "description": "EXPERIMENTAL: the next shot as the language model would pull it.\n\nIndependent of the engine by design -- the model never sees the engine's\nrecipe -- and stored with ``source='ai'`` so the two can be compared.",
@@ -2815,6 +2950,102 @@
           }
         },
         "summary": "Analyze Image"
+      }
+    },
+    "/api/auth/code": {
+      "post": {
+        "description": "Says the same whether or not the address has an account.",
+        "operationId": "send_sign_in_code_api_auth_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Sign In Code"
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "operationId": "sign_out_api_auth_sign_out_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sign Out"
+      }
+    },
+    "/api/auth/verify": {
+      "post": {
+        "description": "Signs in, creating the account the first time.",
+        "operationId": "sign_in_api_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign In"
       }
     },
     "/api/beans/{bean_id}/shots": {
@@ -3610,7 +3841,7 @@
     },
     "/api/whoami": {
       "get": {
-        "description": "Who the server thinks you are, and how it decided.\n\nDeliberately the one user-scoped route that touches no database: when a\nfriend reports \"it says I'm not signed in\", this separates a Tailscale\nidentity problem (401 here) from an app problem (200 here, trouble\nelsewhere) in a single request.",
+        "description": "Who the server thinks you are, and how it decided.\n\nDeliberately the one user-scoped route that touches no database (accounts\nmode aside, where identity itself lives in one): when a\nfriend reports \"it says I'm not signed in\", this separates a Tailscale\nidentity problem (401 here) from an app problem (200 here, trouble\nelsewhere) in a single request.",
         "operationId": "whoami_api_whoami_get",
         "responses": {
           "200": {

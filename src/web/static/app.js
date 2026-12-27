@@ -205,6 +205,208 @@ function getApiErrorMessage(payload, fallback) {
   return fallback;
 }
 
+/* ── Signing in (accounts mode only) ────────────────────────────────────── */
+let authMode = null;
+/* Whose data this page has been showing, and whether it has shown any. */
+let accountEmail = null;
+let accountOwner = null;
+let usedAccount = false;
+let signInWait = null;
+let signInDone = null;
+let signInsSoFar = 0;
+/* The code on its way: { id, email, sentAt }. Kept across reloads, because a
+   phone may drop the app while its owner is in the mail app reading the code.
+   It is no use to anyone without that code. */
+const PENDING_CODE = 'wcda-pending-code';
+const CODE_LIFETIME_MS = 10 * 60_000;
+const RESEND_AFTER_MS = 60_000;
+let pendingCode = null;
+
+function rememberCode(pending) {
+  pendingCode = pending;
+  try {
+    if (pending) localStorage.setItem(PENDING_CODE, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_CODE);
+  } catch {
+    // Storage is off: the code still works until the page is reloaded.
+  }
+}
+
+function recallCode() {
+  try {
+    pendingCode ??= JSON.parse(localStorage.getItem(PENDING_CODE));
+  } catch {
+    pendingCode = null;
+  }
+  const age = Date.now() - (pendingCode?.sentAt ?? 0);
+  if (!(age >= 0 && age < CODE_LIFETIME_MS)) rememberCode(null);
+  return pendingCode;
+}
+
+async function requestCode(email) {
+  const data = await authPost('code', { email });
+  rememberCode({ id: data.challenge_id, email, sentAt: Date.now() });
+}
+
+function showCodeStep() {
+  $('signin-sent-to').textContent = pendingCode.email;
+  showSignInStep('code');
+  countDownResend();
+  $('signin-code').focus();
+}
+let resendTimer = null;
+
+async function getAuthMode() {
+  if (!authMode) {
+    try {
+      const res = await fetch('/api/version', { cache: 'no-store' });
+      authMode = (await res.json()).auth_mode ?? null;
+    } catch {
+      // Offline. Ask again next time rather than remembering a guess.
+    }
+  }
+  return authMode;
+}
+
+/* Every API call goes through here. When a session has ended it asks the user
+   to sign in and then sends the same request again, so a shot that was being
+   saved is saved. In the other modes it is plain fetch. */
+async function apiFetch(path, options) {
+  const signInsBefore = signInsSoFar;
+  // Says whose page this is, so the server can refuse it if another tab has
+  // signed in as somebody else since.
+  const sent = accountOwner
+    ? { ...options, headers: { ...options?.headers, 'X-WCDA-Account': accountOwner } }
+    : options;
+  const res = await fetch(path, sent);
+  if (res.ok) usedAccount = true;
+  if (res.status !== 401 || (await getAuthMode()) !== 'accounts') return res;
+  // Someone may have signed in while this answer was on its way.
+  if (signInsBefore === signInsSoFar) await signIn();
+  return apiFetch(path, options);
+}
+
+/* One sign-in, however many requests are waiting for it. */
+function signIn() {
+  signInWait ??= new Promise((resolve) => {
+    signInDone = resolve;
+    showSignInStep('email');
+    $('signin-email').value = accountEmail ?? '';
+    showSignInLayer(true);
+    if (recallCode()) showCodeStep();
+    else $('signin-email').focus();
+  });
+  return signInWait;
+}
+
+/* The app stays as it was underneath, out of reach of taps and the keyboard. */
+function showSignInLayer(open) {
+  $('signin').classList.toggle('hidden', !open);
+  for (const el of document.body.children) {
+    if (el.id !== 'signin' && el.id !== 'toast') el.inert = open;
+  }
+}
+
+function showSignInStep(step) {
+  $('signin-email-form').hidden = step !== 'email';
+  $('signin-code-form').hidden = step !== 'code';
+  $('signin-email-error').textContent = '';
+  $('signin-code-error').textContent = '';
+  $('signin-code').value = '';
+}
+
+async function authPost(name, body) {
+  const res = await fetch('/api/auth/' + name, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+  return data;
+}
+
+/* Run one step of a form: one tap at a time, and errors beside the field. */
+async function runStep(button, errorEl, action) {
+  if (button.disabled) return;
+  button.disabled = true;
+  errorEl.textContent = '';
+  try {
+    await action();
+  } catch (err) {
+    errorEl.textContent = err instanceof TypeError
+      ? 'No connection. Try again.'
+      : err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function countDownResend() {
+  clearInterval(resendTimer);
+  const button = $('btn-signin-resend');
+  const until = pendingCode.sentAt + RESEND_AFTER_MS;
+  const tick = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    button.disabled = left > 0;
+    button.textContent = left > 0
+      ? `Send again (${left} s)`
+      : 'Send again';
+    if (left <= 0) clearInterval(resendTimer);
+  };
+  resendTimer = setInterval(tick, 1000);
+  tick();
+}
+
+on('signin-email-form', 'submit', (event) => {
+  event.preventDefault();
+  const email = $('signin-email').value.trim().toLowerCase();
+  runStep($('btn-signin-send'), $('signin-email-error'), async () => {
+    const recent = recallCode();
+    // Back to the code that is already on its way, if it only just left.
+    if (recent?.email !== email || Date.now() - recent.sentAt >= RESEND_AFTER_MS) {
+      await requestCode(email);
+    }
+    showCodeStep();
+  });
+});
+
+on('signin-code-form', 'submit', (event) => {
+  event.preventDefault();
+  const { id, email } = pendingCode;
+  runStep($('btn-signin-verify'), $('signin-code-error'), async () => {
+    await authPost('verify', { challenge_id: id, code: $('signin-code').value });
+    rememberCode(null);
+    if (usedAccount && email !== accountEmail) {
+      // Another person's page. What is half-entered on it is not theirs to
+      // save, so start over instead of sending the waiting requests again.
+      location.reload();
+      return;
+    }
+    accountEmail = email;
+    signInsSoFar += 1;
+    clearInterval(resendTimer);
+    showSignInLayer(false);
+    signInWait = null;
+    signInDone();
+  });
+});
+
+on('btn-signin-resend', 'click', () => {
+  const { email } = pendingCode;
+  runStep($('btn-signin-resend'), $('signin-code-error'), async () => {
+    await requestCode(email);
+    showToast('Sent again. Use the code in the newest e-mail.');
+  }).then(() => {
+    if (!$('signin-code-error').textContent) countDownResend();
+  });
+});
+
+on('btn-signin-change', 'click', () => {
+  showSignInStep('email');
+  $('signin-email').focus();
+});
+
 /* ── Tab navigation ─────────────────────────────────────────────────────── */
 const TAB_LOADERS = {
   'tab-home': () => loadRecents(),
@@ -275,7 +477,7 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
     : { coffee_data: currentCoffeeData, dose_g: dose ?? null, explain };
 
   try {
-    const res = await fetch('/api/recommendation', {
+    const res = await apiFetch('/api/recommendation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -396,7 +598,7 @@ async function loadHistory(beanId) {
   const section = $('dial-in-history');
   if (!beanId) { if (section) section.hidden = true; return; }
   try {
-    const res = await fetch(`/api/beans/${beanId}/shots?limit=5`);
+    const res = await apiFetch(`/api/beans/${beanId}/shots?limit=5`);
     const data = await res.json();
     if (!res.ok) throw new Error('history unavailable');
     renderHistory(data.shots || []);
@@ -444,7 +646,7 @@ async function analyzeFile(file) {
   form.append('file', file);
 
   try {
-    const res = await fetch('/api/analyze', { method: 'POST', body: form });
+    const res = await apiFetch('/api/analyze', { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Analysis failed'));
 
@@ -580,7 +782,7 @@ async function loadRecents() {
   list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
 
   try {
-    const response = await fetch('/api/logs?limit=20');
+    const response = await apiFetch('/api/logs?limit=20');
     const data = await response.json();
     if (!response.ok) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
 
@@ -730,7 +932,7 @@ async function saveRecordFromForm() {
   try {
     const url = editingBeanId ? `/api/logs/${editingBeanId}` : '/api/logs/manual';
     const method = editingBeanId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -752,7 +954,7 @@ async function deleteRecord(entry) {
   if (!window.confirm(`Delete ${entry.roaster} ${entry.bean_name}?`)) return;
 
   try {
-    const res = await fetch(`/api/logs/${beanId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/logs/${beanId}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Delete failed'));
     // If the deleted coffee is the one on the bench, take it off.
@@ -1053,7 +1255,7 @@ async function askAi() {
   ask.textContent = 'Thinking…';
   $('ai-status').textContent = 'Reading your shots and similar roasts. This can take up to 45 seconds.';
   try {
-    const res = await fetch('/api/ai-suggestion', {
+    const res = await apiFetch('/api/ai-suggestion', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(currentBeanId
@@ -1190,7 +1392,7 @@ async function openFitView() {
 
   try {
     const query = currentBeanId ? `?bean_id=${encodeURIComponent(currentBeanId)}` : '';
-    const res = await fetch(`/api/fit${query}`);
+    const res = await apiFetch(`/api/fit${query}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     renderFit(await res.json());
   } catch (err) {
@@ -2177,7 +2379,7 @@ async function saveFeedback(worked) {
   if (num(worked?.brew_temp_c) !== null) lastBrewTempC = worked.brew_temp_c;
 
   try {
-    const res = await fetch('/api/feedback', {
+    const res = await apiFetch('/api/feedback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2244,22 +2446,96 @@ async function loadAccount() {
   const group = $('account-group');
   if (!group) return;
   try {
-    const res = await fetch('/api/whoami');
+    const res = await apiFetch('/api/whoami');
     if (!res.ok) return;
     const data = await res.json();
-    if (data.auth_mode !== 'tailscale' || !data.owner) return;
-    $('account-owner').textContent = data.owner;
+    if (data.auth_mode === 'single' || !data.owner) return;
+    if (data.auth_mode === 'accounts') {
+      accountEmail = data.email;
+      accountOwner = data.owner;
+    }
+    $('account-owner').textContent = data.email ?? data.owner;
+    // Signing out, downloading and deleting exist in accounts mode only.
+    $('account-actions').hidden = data.auth_mode !== 'accounts';
     group.hidden = false;
   } catch {
     // Non-fatal: the rest of Settings is still usable without it.
   }
 }
 
+on('btn-export', 'click', async () => {
+  try {
+    // Asks to sign in first if need be: a plain link would save the refusal.
+    if (!(await apiFetch('/api/whoami')).ok) throw new Error();
+    $('export-link').click();
+  } catch {
+    showToast('❌ Could not download your data');
+  }
+});
+
+on('btn-sign-out', 'click', async () => {
+  try {
+    await authPost('sign-out', {});
+    location.reload();
+  } catch {
+    showToast('❌ Could not sign out. Try again.');
+  }
+});
+
+/* Deleting the account: say what goes, mail a code, then do it. */
+let deleteChallenge = null;
+
+function syncDeleteButton() {
+  const button = $('btn-delete-confirm');
+  const typed = $('delete-code').value.trim() !== '';
+  button.textContent = deleteChallenge && typed ? 'Delete everything' : 'E-mail me a code';
+  button.classList.toggle('btn-danger', Boolean(deleteChallenge && typed));
+  // Once the code is on its way, there is nothing to press until it is typed.
+  button.hidden = Boolean(deleteChallenge) && !typed;
+  $('delete-code-field').hidden = !deleteChallenge;
+}
+
+on('btn-delete-account', 'click', () => {
+  deleteChallenge = null;
+  $('delete-code').value = '';
+  $('delete-error').textContent = '';
+  syncDeleteButton();
+  openDialog('delete-account-dialog');
+});
+on('btn-delete-export', 'click', () => $('btn-export').click());
+on('btn-close-delete', 'click', () => closeDialog('delete-account-dialog'));
+on('delete-code', 'input', () => {
+  $('delete-error').textContent = '';
+  syncDeleteButton();
+});
+
+on('btn-delete-confirm', 'click', () => {
+  runStep($('btn-delete-confirm'), $('delete-error'), async () => {
+    const sending = !deleteChallenge;
+    const res = sending
+      ? await apiFetch('/api/account/delete-code', { method: 'POST' })
+      : await apiFetch('/api/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge_id: deleteChallenge, code: $('delete-code').value }),
+      });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+    if (!sending) {
+      location.reload();
+      return;
+    }
+    deleteChallenge = data.challenge_id;
+    syncDeleteButton();
+    $('delete-code').focus();
+  });
+});
+
 async function loadSettings() {
   try {
     const [eqRes, setRes] = await Promise.all([
-      fetch('/api/equipment'),
-      fetch('/api/settings'),
+      apiFetch('/api/equipment'),
+      apiFetch('/api/settings'),
     ]);
     const eq  = await eqRes.json();
     const set = await setRes.json();
@@ -2280,7 +2556,7 @@ async function loadSetups() {
   if (!select) return;
 
   try {
-    const res = await fetch('/api/setups');
+    const res = await apiFetch('/api/setups');
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load setups'));
 
@@ -2317,7 +2593,7 @@ function labelForType(type) {
 
 async function loadEquipmentLibrary() {
   try {
-    const res = await fetch('/api/equipment/library');
+    const res = await apiFetch('/api/equipment/library');
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not load equipment'));
 
@@ -2513,7 +2789,7 @@ async function selectSetup(setupId) {
   if (parsed === activeSetupId) { closeDialog('setup-switch-dialog'); return; }
 
   try {
-    const res = await fetch('/api/setups/active', {
+    const res = await apiFetch('/api/setups/active', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ setup_id: parsed }),
@@ -2648,7 +2924,7 @@ async function saveSetupFromForm() {
   try {
     const url = setupEditingId ? `/api/setups/${setupEditingId}` : '/api/setups';
     const method = setupEditingId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2695,7 +2971,7 @@ async function saveEquipmentFromForm() {
       ? `/api/equipment/library/${equipmentEditingId}`
       : '/api/equipment/library';
     const method = equipmentEditingId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2716,7 +2992,7 @@ async function deleteEquipment(item) {
   if (!window.confirm(`Delete equipment "${item.brand} ${item.model}"?`)) return;
 
   try {
-    const res = await fetch(`/api/equipment/library/${item.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/equipment/library/${item.id}`, { method: 'DELETE' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete equipment'));
 
@@ -2733,7 +3009,7 @@ async function deleteSetup(setup) {
   if (!window.confirm(`Delete setup "${setup.name}"?`)) return;
 
   try {
-    const res = await fetch(`/api/setups/${setup.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/setups/${setup.id}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not delete setup'));
 
@@ -2754,7 +3030,7 @@ on('btn-save-dose', 'click', async () => {
 
 async function putJson(url, body, successMsg) {
   try {
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -2798,7 +3074,7 @@ document.querySelectorAll('.dialog-overlay').forEach(overlay => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || signInWait) return;
   const open = document.querySelector('.dialog-overlay:not(.hidden)');
   if (open) dismissDialog(open.id);
 });
@@ -2817,6 +3093,9 @@ async function loadVersion() {
     const data = await res.json();
     serverAssetVersion = data.asset_version ?? null;
     engineVersion = data.engine_version ?? null;
+    authMode = data.auth_mode ?? null;
+    // Early, so a page knows whose it is before a session can end on it.
+    if (authMode === 'accounts') loadAccount();
     aiEnabled = data.ai_suggestion === true;
     if ($('ai-card')) $('ai-card').hidden = !aiEnabled;
 

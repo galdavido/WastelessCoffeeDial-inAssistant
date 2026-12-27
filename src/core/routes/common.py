@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import tempfile
-from functools import cache
 from pathlib import Path
 
 from fastapi import Depends, HTTPException
@@ -20,26 +17,6 @@ from ..setups import get_active_setup
 logger = logging.getLogger("wcda.routes")
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "web" / "static"
-
-
-@cache
-def uploads_dir() -> Path | None:
-    """Where bag photos are kept, or None when nowhere is writable.
-
-    Resolved once, on first use: LOG_IMAGES_DIR if set, else data/log_images
-    in the repo, else a temp directory. The prod container is read-only apart
-    from its mounted volume, so this has to cope with a path it cannot create.
-    """
-    configured = os.getenv("LOG_IMAGES_DIR")
-    default = Path(__file__).resolve().parents[3] / "data" / "log_images"
-    fallback = Path(tempfile.gettempdir()) / "wcda_log_images"
-    for candidate in (Path(configured) if configured else default, fallback):
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
-        except OSError:
-            continue
-    return None
 
 
 def active_setup(

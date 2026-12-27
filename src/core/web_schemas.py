@@ -147,3 +147,13 @@ class BeanRecordInput(BaseModel):
         if value is not None and value > date.today() + timedelta(days=1):
             raise ValueError("Roast date cannot be in the future")
         return value
+
+
+class EmailInput(BaseModel):
+    email: Annotated[str, Field(max_length=320)]
+
+
+class CodeInput(BaseModel):
+    challenge_id: Annotated[str, Field(max_length=64)]
+    # Longer than the six digits, for the spaces that come with pasting.
+    code: Annotated[str, Field(max_length=32)]
