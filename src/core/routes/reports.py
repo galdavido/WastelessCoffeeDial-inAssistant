@@ -19,8 +19,10 @@ from ..auth import get_owner
 from ..bug_reports import (
     MAX_SCREENSHOTS,
     BadScreenshot,
+    NotStored,
     NotYourReport,
     TooManyReports,
+    check_room,
     clean_screenshot,
     mail_report,
     reports_to,
@@ -72,12 +74,18 @@ def send_bug_report(
         raise HTTPException(
             status_code=400, detail=f"At most {MAX_SCREENSHOTS} screenshots."
         )
-    images = [_screenshot(file) for file in screenshots]
     try:
+        check_room(db, owner, parsed)
+        images = [_screenshot(file) for file in screenshots]
         new = store_report(db, owner, parsed, images)
     except NotYourReport as exc:
         raise HTTPException(
             status_code=400, detail="This report cannot be sent. Write it again."
+        ) from exc
+    except NotStored as exc:
+        # Answered here: uncaught, its cause would be logged with the report in it.
+        raise HTTPException(
+            status_code=500, detail="Something went wrong. Try again."
         ) from exc
     except TooManyReports as exc:
         raise HTTPException(

@@ -5,16 +5,22 @@ from __future__ import annotations
 import io
 import json
 import os
+import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from _db import AccountsTestCase
-from core.bug_reports import mail_report, warn_if_reports_go_nowhere
+from core.bug_reports import (
+    clean_screenshot,
+    mail_report,
+    warn_if_reports_go_nowhere,
+)
 from core.housekeeping import run_housekeeping
 from core.mailer import MailError
 
@@ -121,7 +127,9 @@ class TestSending(ReportsTestCase):
         self.assertEqual((mail["to"], mail["reply_to"]), (_TO, email))
         self.assertEqual((mail["text"], mail["report_id"]), ("It broke", report["id"]))
         self.assertEqual(len(mail["images"]), 1)
+        self.assertRegex(mail["details"], r"Received: \d{4}-\d\d-\d\d \d\d:\d\d UTC")
         for expected in (
+            "2026-12-27 10:00:00",
             "TestPhone",
             "tab-recipe",
             "POST /api/feedback 500 [ab12cd34]",
@@ -215,6 +223,38 @@ class TestMailing(ReportsTestCase):
             run_housekeeping()
         self.assertEqual(len(self.sent), 1)
 
+    def test_old_ones_that_are_always_refused_do_not_block_new_ones(self) -> None:
+        browser = self.sign_in()
+        self.mail_fails = True
+        for text in ("bad", "bad", "bad", "good"):
+            self.ok(self.send(browser, a_report(text=text)))
+
+        def refuse(**mail: Any) -> None:
+            if mail["text"] == "bad":
+                raise MailError("refused")
+            self.sent.append(mail)
+
+        with patch("core.bug_reports.send_report", refuse):
+            run_housekeeping()
+        self.assertEqual([mail["text"] for mail in self.sent], ["good"])
+
+    def test_what_a_report_says_never_reaches_the_log(self) -> None:
+        browser = self.sign_in()
+        self.sql(
+            "ALTER TABLE bug_reports ADD CONSTRAINT no_go CHECK (text <> 'private')"
+        )
+        self.addCleanup(self.sql, "ALTER TABLE bug_reports DROP CONSTRAINT no_go")
+        client = TestClient(
+            browser.app,
+            base_url="https://testserver",
+            cookies=browser.cookies,
+            raise_server_exceptions=False,
+        )
+        with self.assertLogs("wcda", "ERROR") as logs:
+            response = self.send(client, a_report(text="private"))
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("private", "\n".join(logs.output))
+
     def test_reports_go_after_ninety_days(self) -> None:
         self.ok(self.send(self.sign_in(), None, picture()))
         old = self.stored()[0]
@@ -245,6 +285,11 @@ class TestLimits(ReportsTestCase):
         self.assertGreater(int(refused.headers["Retry-After"]), 23 * 3600)
         # Someone else still can.
         self.ok(self.send(self.sign_in()))
+
+    def test_over_the_limit_no_picture_is_unpacked(self) -> None:
+        browser = self.sign_in()
+        self.add_stored(self.owner(browser), 10)
+        self.assertEqual(self.send(browser, None, b"no picture").status_code, 429)
 
     def test_a_repeat_at_the_limit_is_still_a_repeat(self) -> None:
         browser, report = self.sign_in(), a_report()
@@ -286,7 +331,8 @@ class TestWhatIsAccepted(ReportsTestCase):
             (400, (b"not a picture",)),
             (400, (b"",)),
             (400, (whole[: len(whole) // 2],)),
-            (400, (picture((10_000, 5_001), "PNG"),)),
+            (400, (picture((5_001, 5_000), "PNG"),)),
+            (400, (picture((10_001, 5_000)),)),
             (400, (picture(kind="GIF"),)),
             (413, (whole + b"\0" * (8 * 1024 * 1024),)),
             (400, (whole,) * 4),
@@ -296,6 +342,28 @@ class TestWhatIsAccepted(ReportsTestCase):
                 response = self.send(browser, None, *images)
                 self.assertEqual(response.status_code, status, response.text)
         self.assertEqual(self.stored(), [])
+
+    def test_a_big_photo_is_fine(self) -> None:
+        self.ok(self.send(self.sign_in(), None, picture((8000, 6000))))
+        self.assertEqual(self.image().size, (2000, 1500))
+
+    def test_pictures_are_unpacked_one_at_a_time(self) -> None:
+        """A small file can unpack to a hundred megabytes, and the container
+        has room for one of those."""
+        busy, most = 0, 0
+        original = Image.open
+
+        def slow(*args: Any, **kwargs: Any) -> Any:
+            nonlocal busy, most
+            busy += 1
+            most = max(most, busy)
+            time.sleep(0.05)
+            busy -= 1
+            return original(*args, **kwargs)
+
+        with patch("core.bug_reports.Image.open", slow), ThreadPoolExecutor(4) as pool:
+            list(pool.map(clean_screenshot, [picture()] * 4))
+        self.assertEqual(most, 1)
 
     def test_bad_text_and_details_are_refused(self) -> None:
         browser = self.sign_in()

@@ -146,7 +146,9 @@ document.addEventListener('touchend', (e) => {
 
 /* ── Dialogs ────────────────────────────────────────────────────────────── */
 function syncModalScrollLock() {
-  const anyOpen = document.querySelector('.dialog-overlay:not(.hidden)') !== null;
+  const anyOpen = document.querySelector(
+    '.dialog-overlay:not(.hidden), .wizard-overlay:not(.hidden)',
+  ) !== null;
   document.body.classList.toggle('modal-open', anyOpen);
 }
 
@@ -459,6 +461,7 @@ on('signin-code-form', 'submit', (event) => {
   runStep($('btn-signin-verify'), $('signin-code-error'), async () => {
     await authPost('verify', { challenge_id: id, code: $('signin-code').value });
     rememberCode(null);
+    rememberOwner(null);  // until the server says who this is
     if (usedAccount && email !== accountEmail) {
       // Another person's page. What is half-entered on it is not theirs to
       // save, so start over instead of sending the waiting requests again.
@@ -2529,8 +2532,12 @@ let reportsEnabled = false;
    whose report it is. */
 let reportDraft = null;
 let reportOwner = null;
+let reportTried = null;
+let reportSending = false;
 let reportFiles = [];
 const MAX_SCREENSHOTS = 3;
+const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
+const SCREENSHOT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 /* Who used the app last, so that a page opened without a connection knows
    whose report it is keeping. */
@@ -2592,7 +2599,13 @@ function reportDetails() {
 /* What was typed or picked stays if the form is closed without sending. */
 function openReport() {
   hideToast();
+  if (reportSending) {
+    openDialog('report-dialog');  // the one still on its way
+    return;
+  }
   reportOwner = accountOwner ?? lastOwner();
+  if (reportOwner) eventsBelongTo(reportOwner);
+  reportTried = null;
   reportDraft = { id: crypto.randomUUID(), details: reportDetails() };
   $('report-details').textContent = JSON.stringify(reportDraft.details, null, 2);
   $('report-more').open = false;
@@ -2673,15 +2686,25 @@ async function sendWaitingReports() {
     const kept = await keptReports('readonly', (store) => store.getAll());
     for (const { id, owner, report, pictures } of kept) {
       if (owner !== accountOwner) continue;
+      if (reportSending && id === reportDraft.id) continue;  // on its way already
       const files = pictures.map(({ type, data }) => new Blob([data], { type }));
-      const { ok, status } = await postReport(owner, report, files);
-      if (ok) {
+      const refused = (res) => [400, 413, 422].includes(res.status);
+      let res = await postReport(owner, report, files);
+      const withoutPictures = refused(res) && files.length > 0;
+      // The words matter more than a picture the server cannot read.
+      if (withoutPictures) res = await postReport(owner, report, []);
+      if (res.ok) {
         await dropReport(id);
-        showToast('Your saved report was sent.');
-      } else if ([400, 413, 422].includes(status)) {
-        // It would be refused every time.
+        showToast(withoutPictures
+          ? 'Your saved report was sent, but its screenshots could not be read.'
+          : 'Your saved report was sent.', 6000);
+      } else if (refused(res) && !$('report-text').value) {
+        // It would be refused every time, so hand it back instead.
+        openReport();
+        $('report-text').value = report.text;
+        $('report-error').textContent = 'This saved report could not be sent. Please send it again.';
         await dropReport(id);
-        showToast('A saved report could not be sent.');
+        break;
       }
     }
   } catch {
@@ -2717,43 +2740,77 @@ on('btn-report', 'click', openReport);
 on('btn-report-cancel', 'click', () => closeDialog('report-dialog'));
 on('btn-report-add', 'click', () => $('report-files').click());
 on('report-files', 'change', (event) => {
-  reportFiles = [...reportFiles, ...event.target.files].slice(0, MAX_SCREENSHOTS);
+  const picked = [...event.target.files];
+  // Checked here too, because a report kept offline cannot ask again.
+  const good = picked.filter((file) => (
+    SCREENSHOT_TYPES.includes(file.type) && file.size <= MAX_SCREENSHOT_BYTES
+  ));
+  reportFiles = [...reportFiles, ...good].slice(0, MAX_SCREENSHOTS);
   event.target.value = '';  // so that the same picture can be picked again
-  $('report-error').textContent = '';
+  $('report-error').textContent = good.length === picked.length
+    ? ''
+    : 'Screenshots must be JPEG, PNG or WebP pictures of at most 8 MB.';
   renderReportFiles();
 });
 
-on('btn-report-send', 'click', () => {
-  runStep($('btn-report-send'), $('report-error'), async () => {
-    const text = $('report-text').value;
-    if (!text.trim()) {
-      $('report-text').focus();
-      throw new Error('Say what happened first.');
-    }
-    const report = { ...reportDraft, text };
-    let res = null;
-    try {
-      res = await postReport(reportOwner, report, reportFiles);
-    } catch {
-      // No connection.
-    }
-    if (!res || res.status >= 500) {
-      try {
-        if (!reportOwner) throw new Error();
-        await keepReport(reportOwner, report, reportFiles);
-      } catch {
-        throw new Error(res ? 'Something went wrong. Try again.' : 'No connection. Try again.');
-      }
-      reportDone(res
-        ? 'It could not be sent now. The app will try again later.'
-        : 'No connection. Your report will be sent when you are back online.');
-      return;
-    }
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
-    }
+/* Kept on the phone before it is sent, not after sending fails: while it waits
+   for a sign-in code or a slow upload, the phone may drop the app. */
+async function sendReport() {
+  const text = $('report-text').value;
+  if (!text.trim()) {
+    $('report-text').focus();
+    throw new Error('Say what happened first.');
+  }
+  const owner = reportOwner;
+  const files = reportFiles;
+  // Changed after a send whose fate is unknown: a new report, or the server
+  // would take it for the old one and drop the change.
+  if (reportTried && (reportTried.text !== text || reportTried.files !== files)) {
+    reportDraft.id = crypto.randomUUID();
+  }
+  reportTried = { text, files };
+  const report = { ...reportDraft, text };
+  let kept = false;
+  if (owner) {
+    kept = await keepReport(owner, report, files).then(() => true, () => false);
+  }
+
+  let res = null;
+  try {
+    res = await postReport(owner, report, files);
+  } catch {
+    // No connection.
+  }
+  const later = !res || res.status >= 500 || res.status === 409;
+  if (later && !kept) {
+    throw new Error(res ? 'Something went wrong. Try again.' : 'No connection. Try again.');
+  }
+  if (!later && kept) await dropReport(report.id).catch(() => {});
+  if (res?.status === 409) {
+    reportDone('Another account is signed in here now. Your report waits until you are back.');
+  } else if (later) {
+    reportDone(res
+      ? 'It could not be sent now. The app will try again later.'
+      : 'No connection. Your report will be sent when you are back online.');
+  } else if (res.ok) {
     reportDone('Thanks, your report was sent.');
+  } else {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(getApiErrorMessage(data, 'Something went wrong. Try again.'));
+  }
+}
+
+on('btn-report-send', 'click', () => {
+  if (reportSending) return;
+  const button = $('btn-report-send');
+  const fields = $('report-dialog').querySelector('.dialog-body');
+  reportSending = true;
+  fields.inert = true;
+  button.textContent = 'Sending…';
+  runStep(button, $('report-error'), sendReport).finally(() => {
+    reportSending = false;
+    fields.inert = false;
+    button.textContent = 'Send';
   });
 });
 

@@ -94,7 +94,8 @@ traceback.
 - 10 reports per account in 24 hours, and 100 for the whole server *(my call:
   otherwise many throwaway accounts could flood the mailbox and the disk)*.
 - Screenshots: JPEG, PNG or WebP, 8 MB each. Each is decoded and saved again
-  as a JPEG of at most 2000 px, which also drops its location data. They live
+  as a JPEG of at most 2000 px (one at a time, and none over 50 megapixels, or
+  25 for PNG and WebP, so that a few files cannot use up the memory), which also drops its location data. They live
   in the database, so deleting a report leaves no file behind *(my call)*.
 - The e-mail is plain text, with the tester's address as Reply-To.
 - Kept for 90 days. Deleted with the account, and included in the data
@@ -103,8 +104,12 @@ traceback.
 
 ## On the phone
 
-- A report that cannot be sent is kept in IndexedDB, screenshots included, and
-  tried again at startup and when the connection returns.
+- A report is kept in IndexedDB, screenshots included, before it is sent, and
+  removed once the server has it. So it survives the phone dropping the app
+  while its owner reads a sign-in code. One that is still there is tried again
+  at startup and when the connection returns.
+- If the server cannot read a kept report's screenshots, the text is sent
+  without them. If it refuses the text too, the form opens with it again.
 - It belongs to the account that wrote it. If someone else signs in on that
   phone, it waits, and is never sent under their name. Deleting the account
   deletes its waiting reports.
