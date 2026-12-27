@@ -74,7 +74,7 @@ from .retrieval import (
 
 # Stored with every recommendation, so a backtest can tell engines apart.
 # Bump it whenever a change can move a recipe number or the advice.
-ENGINE_VERSION = "1.4.0"
+ENGINE_VERSION = "1.4.1"
 
 
 @dataclass(frozen=True)

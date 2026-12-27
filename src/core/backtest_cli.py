@@ -117,7 +117,7 @@ def run(
                 )
             report = backtest(shots, target_for(), caps, machine)
             print(report.render())
-            print(outcome_table(linked_outcomes(db, owner, setup.id), caps.step_clicks))
+            print(outcome_table(linked_outcomes(db, owner, setup.id), caps.move_clicks))
             if compare:
                 print()
                 models = comparison_models(caps)
