@@ -43,14 +43,15 @@ The tree is in README's "Project layout"; what it does not say:
   `docs/openapi.json`), the route helpers
   (`parsing.py`, `beans.py`, `setups.py`, `shots.py`), `auth.py`, DB
   bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
-  → `calibration.py` → `brewing.py` (pure, no DB) → rationale.
+  → `calibration.py` → `next_step.py` (best-shot memory, then the correction)
+  → `brewing.py` (pure, no DB) → rationale.
   `eval_harness.py` + `backtest_cli.py` measure it; `time_models.py` is the
   model interface the harness scores, and `challengers.py` the scikit-learn
   models it compares against the engine (offline only -- the web image has no
   scikit-learn, and `tests/test_model_compare.py` fails if anything else
   imports it). `admin_*.py` is the
   dev-only dashboard.
-- `src/ai/` — the two Gemini calls: `vision.py` (bag OCR), `rationale.py`
+- `src/ai/` — the Gemini calls: `vision.py` (bag OCR), `rationale.py`
   (prose around numbers the engine already fixed); `model_selection.py` holds
   the model fallback chain, the time budgets and the shared `json_config()`.
 - `src/database/` — SQLAlchemy 2.0 models + engine (the one place `.env` is
@@ -205,6 +206,12 @@ The commands are in README's "Tests and checks".
   temperatures are decided in `core/` and returned as `recipe`; the browser
   only displays them, and Gemini's prose is checked against them
   (`ai/rationale.scrub_numerals`). Don't compute a recipe number in `app.js`.
+- **The one exception is the experimental AI card** (`ai/suggestion.py`,
+  `POST /api/ai-suggestion`): there the model picks the numbers, checked only
+  against the hardware. It never sees the engine's recipe and is never merged into
+  it; its rows are `recommendations.source = 'ai'`. `WCDA_AI_SUGGESTION` turns it
+  on, in `compose.yaml` only, so it is absent from prod. `wcda-backtest` tallies
+  the shots that followed each.
 - **Response models forbid unknown keys and require every field**, so a
   serializer key missing from its model in `api_schemas.py` is a 500
   (`ResponseValidationError` names the field), not a silently dropped field.

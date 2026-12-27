@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 
+from ai.suggestion import suggestion_enabled
+
 from ..api_schemas import VersionOut, WhoamiOut
 from ..auth import auth_mode, get_owner
 from ..engine import ENGINE_VERSION
@@ -70,7 +72,11 @@ def get_version() -> dict[str, Any]:
     with, so the user can tell whether a deploy actually reached their phone
     or they are looking at a cached one.
     """
-    return {"asset_version": _ASSET_VERSION, "engine_version": ENGINE_VERSION}
+    return {
+        "asset_version": _ASSET_VERSION,
+        "engine_version": ENGINE_VERSION,
+        "ai_suggestion": suggestion_enabled(),
+    }
 
 
 @router.get("/api/whoami", response_model=WhoamiOut)

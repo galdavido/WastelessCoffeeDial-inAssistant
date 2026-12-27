@@ -117,6 +117,10 @@ class Recommendation(Base):
         ForeignKey("brew_setups.id"), nullable=True
     )
     bean_id: Mapped[int | None] = mapped_column(ForeignKey("beans.id"), nullable=True)
+    # 'engine', or 'ai' for the experimental suggestion card (0012).
+    source: Mapped[str] = mapped_column(
+        String, nullable=False, server_default="engine", default="engine"
+    )
     engine_version: Mapped[str] = mapped_column(String)
     grind_clicks: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     dose_g: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)

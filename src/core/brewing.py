@@ -25,6 +25,8 @@ ConstantKind = Literal["PHYSICS", "LITERATURE", "CALIBRATED", "HEURISTIC"]
 # correction to this coffee's own last shot; "setup_law" means the coffee is
 # new and the dial was solved from the grinder's fitted law instead.
 Basis = Literal["prior", "history", "calibrated", "setup_law"]
+# A deliberate step taken from the coffee's own taste memory (core.next_step).
+Step = Literal["return_to_best", "experiment"]
 
 # Taste axis as a signed scale, so "how far from balanced, and which way" is
 # arithmetic rather than a chain of if-statements.
@@ -103,12 +105,13 @@ CONSTANTS: dict[str, Constant] = {
     ),
     "kappa": Constant(4.0, "shots", "HEURISTIC", "#shrinkage"),
     "kappa_bean": Constant(2.0, "shots", "HEURISTIC", "#shrinkage"),
-    "kappa_dose": Constant(
-        4.0,
-        "pairs",
+    "dose_exponent_prior_sd": Constant(
+        0.5,
+        "exponent",
         "HEURISTIC",
         "#dose-fit",
-        "dose pairs at which the fitted dose exponent and the prior weigh equally",
+        "how far the true dose exponent may plausibly sit from the prior; sets how "
+        "precise the dose pairs must be before they move it",
     ),
     "dose_pair_min_diff_g": Constant(
         0.5,
@@ -189,6 +192,21 @@ CONSTANTS: dict[str, Constant] = {
         "#deadband",
         "replicate degrees of freedom at which the measured scatter and the "
         "prior weigh equally",
+    ),
+    "unrated_right_score": Constant(
+        4.0,
+        "rating",
+        "HEURISTIC",
+        "#best-shot",
+        "what a shot that tasted right but was not rated counts as when a "
+        "coffee's settings are compared",
+    ),
+    "experiment_steps": Constant(
+        1.0,
+        "steps",
+        "HEURISTIC",
+        "#best-shot",
+        "how far the experiment moves the grind from a good setting",
     ),
     "temp_tolerance_c": Constant(
         1.0,
@@ -659,8 +677,8 @@ def finer_by(clicks: float, steps: float, caps: GrinderCaps) -> float:
 def shot_noise(history: Sequence[ShotRecord]) -> tuple[float, int]:
     """Per-shot scatter of ln(T_r) at one setting, and its degrees of freedom.
 
-    Pooled from repeat shots -- the same grind and dose, prepared the same
-    way -- and shrunk toward a prior, because a home history rarely has enough
+    Pooled from repeat shots -- the same coffee, grind and dose, prepared the
+    same way -- and shrunk toward a prior, because a home history rarely has enough
     replicates to stand alone (docs/science.md#deadband). Returns the standard
     deviation and how many degrees of freedom the history contributed.
     """
@@ -671,7 +689,8 @@ def shot_noise(history: Sequence[ShotRecord]) -> tuple[float, int]:
         for g in groups:
             ref = g[0]
             if (
-                ref.grind_clicks == s.grind_clicks
+                ref.bean_id == s.bean_id
+                and ref.grind_clicks == s.grind_clicks
                 and abs(ref.dose_g - s.dose_g) < value_of("dose_pair_min_diff_g")
                 and prep_comparable(ref, s)
             ):
@@ -993,6 +1012,8 @@ class Recipe:
     # grind the other way can replace the note instead of contradicting it.
     grind_note: str | None = None
     anchor_clicks: float | None = None
+    # Set when the recipe is not a plain correction of the last shot.
+    step: Step | None = None
 
     def numeric_tokens(self) -> set[str]:
         """Every number this recipe legitimately contains.
@@ -1118,6 +1139,10 @@ def correct(
         if machine.temp_controllable
         else None
     )
+    if temp is not None and last.brew_temp_c is not None and tasted_right(last):
+        # "Keep it the same" includes the temperature: the roast's band is a
+        # starting point, not a reason to move a cup that was right.
+        temp = last.brew_temp_c
 
     fresh_warning = fresh_note(days_since_roast)
     fresh = fresh_warning is not None

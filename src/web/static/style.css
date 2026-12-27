@@ -1323,6 +1323,13 @@ select.input { background-image: none; }
 }
 .rec-suggestion p { font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
 
+/* The AI card is set apart from the engine's: a dashed edge, never a new hue. */
+.ai-card { border-style: dashed; border-color: var(--accent); }
+.ai-card .rec-header .chip { margin-left: auto; }
+.ai-card .recipe-grid { margin-top: 12px; }
+.ai-card .btn { margin-top: 10px; }
+.chip-step { border-color: var(--accent); color: var(--accent); }
+
 .fit-callout {
   border-left: 2px solid var(--bad);
   background: var(--bg-card);

@@ -153,10 +153,12 @@ requests: lint, format, mypy, pyright, migrations, tests and a Docker build.
 ```text
 src/
   ai/          vision.py (bag OCR), rationale.py (explanation), model_selection.py
+               suggestion.py (experimental AI next shot, WCDA_AI_SUGGESTION)
   core/
     routes/    meta, recipe, coffees, gear -- the HTTP API
     engine.py  one recommendation: retrieve, calibrate, correct, guard, explain
-    brewing.py, calibration.py, retrieval.py   the deterministic engine
+    brewing.py, calibration.py, next_step.py, retrieval.py   the deterministic engine
+    ai_facts.py                                what the AI suggestion is told
     eval_harness.py, backtest_cli.py           measuring the engine
     parsing.py, beans.py, setups.py, shots.py  helpers behind the routes
     web_schemas.py, api_schemas.py             request and response models

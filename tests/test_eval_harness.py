@@ -12,6 +12,7 @@ worse than useless -- it would look like evidence.
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from _fixtures import MACHINE_18G as MACHINE
@@ -101,6 +102,24 @@ class TestPredictionMetric(unittest.TestCase):
         if metric.baselines.get("prior_only") is not None:
             assert metric.value is not None
             self.assertLessEqual(metric.value, metric.baselines["prior_only"])
+
+
+class TestDirectionMetric(unittest.TestCase):
+    def test_only_shots_of_one_coffee_are_paired(self) -> None:
+        """Two coffees pulled in turn: neighbours in time are not a pair."""
+        fast, good = _history([45, 33])
+        other = [replace(s, bean_id=2) for s in (fast, good)]
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        turns = [
+            replace(s, created_at=base + timedelta(days=i))
+            for i, s in enumerate((fast, other[0], good, other[1]))
+        ]
+        m1 = next(
+            m
+            for m in backtest(turns, TARGET, K6, MACHINE).metrics
+            if m.name.startswith("M1")
+        )
+        self.assertEqual((m1.n, m1.value), (2, 1.0))
 
 
 class TestInvariantMetrics(unittest.TestCase):

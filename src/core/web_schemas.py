@@ -62,6 +62,19 @@ class RecommendationRequest(BaseModel):
         return self
 
 
+class AiSuggestionRequest(BaseModel):
+    """Which coffee to ask about: one in the library, or a scanned bag."""
+
+    coffee_data: dict[str, Any] | None = None
+    bean_id: int | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_subject(self) -> AiSuggestionRequest:
+        if self.coffee_data is None and self.bean_id is None:
+            raise ValueError("coffee_data or bean_id is required")
+        return self
+
+
 class DoseUpdate(BaseModel):
     dose_g: PositiveGrams
 

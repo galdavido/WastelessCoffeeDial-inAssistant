@@ -50,6 +50,9 @@ services:
       # Single-user: every request maps to one implicit owner ("owner"). This is
       # the dev instance -- no identity handling, reachable directly on the LAN.
       WCDA_AUTH_MODE: ${WCDA_AUTH_MODE:-single}
+      # EXPERIMENTAL: the AI suggestion card on the Recipe tab. On here only;
+      # compose.prod.yaml leaves it unset, which means off.
+      WCDA_AI_SUGGESTION: ${WCDA_AI_SUGGESTION:-1}
     depends_on:
       db:
         condition: service_healthy

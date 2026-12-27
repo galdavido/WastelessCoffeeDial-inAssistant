@@ -11,10 +11,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from ai.suggestion import SuggestionError, suggest_shot, suggestion_enabled
 from ai.vision import VisionError, analyze_coffee_bag
 from database.models import Bean, BrewSetup, as_float
 
-from ..api_schemas import BeanSavedOut, FitOut, RecommendationOut
+from ..ai_facts import persist_suggestion, suggestion_facts
+from ..api_schemas import AiSuggestionOut, BeanSavedOut, FitOut, RecommendationOut
 from ..auth import get_owner
 from ..beans import (
     bean_coffee_data,
@@ -24,6 +26,8 @@ from ..beans import (
 )
 from ..db_session import get_db
 from ..engine import (
+    grinder_caps,
+    machine_caps,
     persist_recommendation,
     recommend,
     serialize_fit,
@@ -31,7 +35,7 @@ from ..engine import (
 )
 from ..setups import get_default_dose_g
 from ..shots import save_shot
-from ..web_schemas import FeedbackRequest, RecommendationRequest
+from ..web_schemas import AiSuggestionRequest, FeedbackRequest, RecommendationRequest
 from .common import active_setup, server_error, uploads_dir
 
 logger = logging.getLogger("wcda.routes")
@@ -253,6 +257,57 @@ def get_fit(
             for row in db.query(Bean).filter(Bean.id.in_(bean_ids), Bean.owner == owner)
         }
     return serialize_fit(result, names, bean_id)
+
+
+@router.post("/api/ai-suggestion", response_model=AiSuggestionOut)
+def ai_suggestion(
+    body: AiSuggestionRequest,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+    setup: BrewSetup = Depends(active_setup),
+) -> dict[str, Any]:
+    """EXPERIMENTAL: the next shot as the language model would pull it.
+
+    Independent of the engine by design -- the model never sees the engine's
+    recipe -- and stored with ``source='ai'`` so the two can be compared.
+    """
+    if not suggestion_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    bean: Bean | None
+    if body.bean_id is not None:
+        bean = (
+            db.query(Bean).filter(Bean.id == body.bean_id, Bean.owner == owner).first()
+        )
+        if bean is None:
+            raise HTTPException(status_code=404, detail="Coffee not found")
+    else:
+        coffee_data = dict(body.coffee_data or {})
+        bean = match_bean(db, owner, coffee_data) or transient_bean(owner, coffee_data)
+
+    try:
+        facts = suggestion_facts(db, owner, setup, bean)
+        suggestion, model = suggest_shot(
+            facts, grinder_caps(setup.grinder), machine_caps(setup.machine)
+        )
+        recommendation_id = persist_suggestion(
+            db, owner, setup, bean, suggestion, model
+        )
+    except SuggestionError as exc:
+        logger.warning("AI suggestion failed: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="The AI didn't give a usable answer. Try again in a moment.",
+        ) from exc
+    except Exception as exc:
+        db.rollback()
+        raise server_error(exc, "get an AI suggestion") from exc
+
+    return {
+        "recommendation_id": recommendation_id,
+        **suggestion.model_dump(),
+        "similar_coffees": len(facts["similar_coffees"]),
+    }
 
 
 @router.post("/api/feedback", response_model=BeanSavedOut)

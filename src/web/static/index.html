@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=52" />
+  <link rel="stylesheet" href="/static/style.css?v=53" />
 </head>
 <body>
   <div id="app">
@@ -197,6 +197,27 @@
               See the working
             </button>
           </div>
+
+          <!-- EXPERIMENTAL: the language model's own proposal, independent of the
+               engine. Hidden unless the server has the feature switched on. -->
+          <section class="recommendation-card ai-card" id="ai-card" hidden>
+            <div class="rec-header">
+              <svg class="rec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/>
+              </svg>
+              <h3 class="rec-title">AI’s next shot</h3>
+              <span class="chip chip-guard">Experimental</span>
+            </div>
+            <p class="dialog-hint" id="ai-intro">A second opinion. These numbers come from a language model, not from the engine above.</p>
+            <div id="ai-result" hidden>
+              <div class="recipe-grid" id="ai-grid"></div>
+              <div class="rec-body" id="ai-text"></div>
+              <p class="recipe-confidence" id="ai-confidence"></p>
+              <button class="btn btn-sm btn-primary" id="btn-ai-follow" type="button" aria-pressed="false">I’ll brew this one</button>
+            </div>
+            <p class="dialog-hint" id="ai-status" role="status"></p>
+            <button class="btn btn-sm btn-ghost" id="btn-ai-ask" type="button">Ask the AI</button>
+          </section>
 
           <!-- What you have tried on this bag, and which way it moved. -->
           <section class="recommendation-card history-strip" id="dial-in-history" hidden>
@@ -688,6 +709,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=52"></script>
+  <script src="/static/app.js?v=53"></script>
 </body>
 </html>

@@ -26,6 +26,12 @@ let currentImageName = null;
 // them back out of the prose — the prose is an explanation, not a source.
 let currentRecipe = null;
 let currentRecommendationId = null;
+/* The experimental AI card. aiRequest numbers the asks, so an answer that
+   arrives after the coffee or recipe changed is dropped. */
+let aiEnabled = false;
+let aiSuggestion = null;
+let aiFollowed = false;
+let aiRequest = 0;
 /* The active setup, mirrored into the header chip. */
 let activeSetupId = null;
 let activeSetupName = '';
@@ -87,11 +93,13 @@ function showPanel(id) {
 function setRecommendation(data) {
   currentRecipe = data.recipe || null;
   currentRecommendationId = data.recommendation_id ?? null;
+  resetAiCard();
 }
 
 function clearRecommendation() {
   currentRecipe = null;
   currentRecommendationId = null;
+  resetAiCard();
 }
 
 function clearCoffee() {
@@ -288,8 +296,7 @@ function historyNote(shots) {
   // The engine keeps a shot that tasted right wherever the clock landed, so
   // the note must not nag about a time it has already decided to repeat.
   if (latest.tasted_right) {
-    return 'Your last shot tasted right — the cup is the target, not the '
-      + 'clock, so the setting stays.';
+    return 'Your last shot tasted right — the cup is the target, not the clock.';
   }
   if (latest.band && latest.band === previous.band && !previous.tasted_right) {
     // `direction` comes from the server, which knows which way this grinder's
@@ -937,37 +944,122 @@ const GUARDRAIL_LABELS = {
   temp_machine_range: 'Temp clamped to your machine',
 };
 
+const STEP_LABELS = {
+  experiment: 'Small experiment',
+  return_to_best: 'Back to your best shot',
+};
+
+/* The number tiles, shared by the engine's recipe and the AI card. */
+function renderRecipeGrid(grid, r) {
+  grid.innerHTML = '';
+  if (!r) return;
+  const fields = [
+    ['Grind', r.grind_clicks !== null && r.grind_clicks !== undefined ? r.grind_clicks : '—'],
+    ['Dose', r.dose_g != null ? `${r.dose_g} g` : '—'],
+    ['Out', r.yield_g != null ? `${r.yield_g} g` : '—'],
+    ['Time', r.target_time_s == null ? '—'
+      : r.target_time_lo_s != null && r.target_time_lo_s !== r.target_time_s
+        ? `${r.target_time_lo_s}–${r.target_time_s} s`
+        : `${r.target_time_s} s`],
+  ];
+  if (r.brew_temp_c != null) fields.push(['Temp', `${r.brew_temp_c} °C`]);
+  if (r.preinfusion_s != null) fields.push(['Pre-inf', `${r.preinfusion_s} s`]);
+  if (r.pause_s != null) fields.push(['Rest', `${r.pause_s} s`]);
+  fields.forEach(([label, value]) => {
+    const cell = document.createElement('div');
+    cell.className = 'recipe-cell';
+    cell.innerHTML = `<span class="recipe-label"></span><span class="recipe-value"></span>`;
+    cell.querySelector('.recipe-label').textContent = label;
+    cell.querySelector('.recipe-value').textContent = value;
+    grid.appendChild(cell);
+  });
+}
+
+/* ── The AI card (experimental) ─────────────────────────────────────────── */
+/* The one place the numbers are not the engine's. They stay in their own card
+   and are used for a shot only once "I'll brew this one" is pressed; the shot
+   is then linked to the AI's proposal, so the two can be compared later. */
+function resetAiCard() {
+  aiRequest += 1;
+  aiSuggestion = null;
+  aiFollowed = false;
+  const card = $('ai-card');
+  if (!card) return;
+  card.hidden = !aiEnabled;
+  $('ai-result').hidden = true;
+  $('ai-status').textContent = '';
+  $('btn-ai-ask').disabled = false;
+  $('btn-ai-ask').textContent = 'Ask the AI';
+}
+
+function renderAiFollow() {
+  const btn = $('btn-ai-follow');
+  btn.setAttribute('aria-pressed', String(aiFollowed));
+  btn.textContent = aiFollowed ? 'Brewing this one ✓' : 'I’ll brew this one';
+  $('ai-status').textContent = aiFollowed
+    ? '“Log this shot” now starts from the AI’s numbers. Tap again to go back to the recipe above.'
+    : '';
+}
+
+async function askAi() {
+  if (!currentBeanId && !currentCoffeeData) return;
+  resetAiCard();
+  const ticket = aiRequest;
+  const ask = $('btn-ai-ask');
+  ask.disabled = true;
+  ask.textContent = 'Thinking…';
+  $('ai-status').textContent = 'Reading your shots and similar roasts. This can take up to 45 seconds.';
+  try {
+    const res = await fetch('/api/ai-suggestion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(currentBeanId
+        ? { bean_id: currentBeanId }
+        : { coffee_data: currentCoffeeData }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (ticket !== aiRequest) return;
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not get an AI suggestion'));
+
+    aiSuggestion = data;
+    renderRecipeGrid($('ai-grid'), { ...data, target_time_s: data.target_time_hi_s });
+    $('ai-text').textContent = [data.headline, data.why, data.what_to_watch]
+      .filter(Boolean).join('\n\n');
+    const n = data.similar_coffees;
+    $('ai-confidence').textContent = `The AI’s own confidence: ${data.confidence}. `
+      + (n ? `It also saw ${n} similarly roasted ${n === 1 ? 'coffee' : 'coffees'}.`
+        : 'It had no similarly roasted coffees to compare.');
+    $('ai-result').hidden = false;
+    renderAiFollow();
+  } catch (err) {
+    if (ticket !== aiRequest) return;
+    $('ai-status').textContent = err.message || 'Could not get an AI suggestion';
+  }
+  ask.disabled = false;
+  ask.textContent = 'Ask again';
+}
+
+on('btn-ai-ask', 'click', () => askAi());
+on('btn-ai-follow', 'click', () => {
+  if (!aiSuggestion) return;
+  aiFollowed = !aiFollowed;
+  renderAiFollow();
+});
+
 function renderRecipe(data) {
   setRecommendation(data);
 
-  const grid = $('recipe-grid');
-  grid.innerHTML = '';
   const r = currentRecipe;
-  if (r) {
-    const fields = [
-      ['Grind', r.grind_clicks !== null && r.grind_clicks !== undefined ? r.grind_clicks : '—'],
-      ['Dose', r.dose_g != null ? `${r.dose_g} g` : '—'],
-      ['Out', r.yield_g != null ? `${r.yield_g} g` : '—'],
-      ['Time', r.target_time_s == null ? '—'
-        : r.target_time_lo_s != null && r.target_time_lo_s !== r.target_time_s
-          ? `${r.target_time_lo_s}–${r.target_time_s} s`
-          : `${r.target_time_s} s`],
-    ];
-    if (r.brew_temp_c != null) fields.push(['Temp', `${r.brew_temp_c} °C`]);
-    if (r.preinfusion_s != null) fields.push(['Pre-inf', `${r.preinfusion_s} s`]);
-    if (r.pause_s != null) fields.push(['Rest', `${r.pause_s} s`]);
-    fields.forEach(([label, value]) => {
-      const cell = document.createElement('div');
-      cell.className = 'recipe-cell';
-      cell.innerHTML = `<span class="recipe-label"></span><span class="recipe-value"></span>`;
-      cell.querySelector('.recipe-label').textContent = label;
-      cell.querySelector('.recipe-value').textContent = value;
-      grid.appendChild(cell);
-    });
-  }
+  renderRecipeGrid($('recipe-grid'), r);
 
   const flags = $('recipe-flags');
   flags.innerHTML = '';
+  if (r?.step) {
+    const chip = document.createElement('span');
+    chip.className = 'chip chip-step';
+    chip.textContent = STEP_LABELS[r.step] || r.step;
+    flags.appendChild(chip);
+  }
   (r?.guardrails_hit || []).forEach((key) => {
     const chip = document.createElement('span');
     chip.className = 'chip chip-guard';
@@ -1624,18 +1716,21 @@ function openShotWizard() {
     showToast('Nothing to log — pick a coffee first');
     return;
   }
-  const dose = currentScanDose() ?? currentCoffeeData?.preferred_dose_g ?? '';
-  $('wiz-grind').value = currentRecipe?.grind_clicks ?? '';
+  // The AI's numbers only when the user chose them; the engine's otherwise.
+  const followed = aiFollowed ? aiSuggestion : null;
+  const plan = followed ?? currentRecipe;
+  const dose = followed?.dose_g ?? currentScanDose() ?? currentCoffeeData?.preferred_dose_g ?? '';
+  $('wiz-grind').value = plan?.grind_clicks ?? '';
   $('wiz-dose').value = dose === '' ? '' : String(dose);
-  $('wiz-yield').value = currentRecipe?.yield_g ?? '';
+  $('wiz-yield').value = plan?.yield_g ?? '';
   $('wiz-time').value = '';
   // The engine's target if it recommends one, else whatever you used last.
-  const temp = currentRecipe?.brew_temp_c ?? lastBrewTempC;
+  const temp = plan?.brew_temp_c ?? lastBrewTempC;
   $('wiz-temp').value = temp === null || temp === undefined ? '' : String(temp);
   const tempHint = $('wiz-temp-hint');
   if (tempHint) {
-    tempHint.textContent = currentRecipe?.brew_temp_c != null
-      ? 'Suggested for this roast.'
+    tempHint.textContent = plan?.brew_temp_c != null
+      ? 'From the recipe you are following.'
       : 'Recorded either way — shots at different temperatures are not '
         + 'compared as evidence about the grind.';
   }
@@ -1775,7 +1870,9 @@ async function saveFeedback(worked) {
         preinfusion_s:  num(worked?.preinfusion_s),
         pause_s:        num(worked?.pause_s),
         brew_temp_c:    num(worked?.brew_temp_c),
-        recommendation_id: currentRecommendationId,
+        recommendation_id: aiFollowed && aiSuggestion
+          ? aiSuggestion.recommendation_id
+          : currentRecommendationId,
         image_name:     currentImageName,
       }),
     });
@@ -2397,6 +2494,8 @@ async function loadVersion() {
     const data = await res.json();
     serverAssetVersion = data.asset_version ?? null;
     engineVersion = data.engine_version ?? null;
+    aiEnabled = data.ai_suggestion === true;
+    if ($('ai-card')) $('ai-card').hidden = !aiEnabled;
 
     if (serverAssetVersion && BUNDLE_VERSION && serverAssetVersion !== BUNDLE_VERSION) {
       chip.classList.add('is-stale');

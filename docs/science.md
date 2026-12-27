@@ -680,12 +680,22 @@ first logged shot. The same fills convert grams to bed depth in the dose term
 
 Three choices in [#dose-term](#dose-term) are ours, not physics:
 
-- `kappa_dose = 4` dose pairs — the weight `κ_espresso` gives distinct settings
-  for `β`. A handful of pairs should move `γ`, not define it.
+- `dose_exponent_prior_sd = 0.5` — how far the true exponent may plausibly sit
+  from the prior's 2. Together with the shot noise `σ`
+  ([#deadband](#deadband)) it decides how much the dose pairs may move `γ`.
 - `dose_pair_min_diff_g = 0.5` g — below this, two doses differ by less than an
   ordinary scale-and-basket repeat, so the pair measures noise.
 - `dose_reference_g = 18` g — the basket `α` is quoted at, scaled by the roast's
   fill. A centring choice that changes no prediction.
+
+**Pairs are weighted by precision, not counted** (2026-12-27). A pair's slope is
+a noisy rise divided by its gap in `ln dose`, so its variance is
+`2σ² / (Δ ln dose)²`. The old rule, `n / (n + 4)`, gave two pairs a third of the
+weight whatever they were worth: on the reference history it turned two pairs
+fitting 10 and 17 into `γ = 5.9`, and one half-gram pair on the second grinder
+into `γ = 3.0`. Now `w = I / (I + 1/sd²)` with `I = Σ (Δ ln dose)² / 2σ²`, which
+leaves those at about 2.4 and 2.0 while a real dose experiment (16 g against
+20 g, repeated) still moves it.
 
 ### 5.11 When to suggest less coffee {#dose-reduction}
 
@@ -712,6 +722,38 @@ gram and never below the basket's fill floor, with the drink the same size and
 the grind one step coarser than the floor. Cameron 2020 went 25% on commercial
 baskets; home baskets are sized closer to their nominal dose, so this starts at
 the conservative end. One step coarser is a direction, not a solved number.
+
+### 5.12 Remembering the best shot, and looking past "good" {#best-shot}
+
+A correction works from the last shot, which left two gaps on the reference
+history. After a 5/5 at 31 and then a bitter shot at 35, the engine asked for 35
+again; and any cup that tasted right ended the search, so a coffee sat at 33 with
+4/5 while its 5/5 was three clicks finer. The coffee's own taste history
+now comes before the correction (`core/next_step.py`).
+
+**The best setting** is judged per setting (click and half gram), not per shot,
+because one lucky puck is not a recipe: more than half the shots there must have
+tasted right, and the highest mean rating of those wins, the newer on a tie.
+Tasted right but unrated counts as `unrated_right_score = 4`.
+
+- **Back to the best.** The last shot, at another setting, did not taste right
+  or was rated lower: the recipe is the best shot's own grind, dose, yield,
+  temperature and time, the grind carried to another dose with `γ` if asked.
+- **A small experiment.** The last shot was at the best setting, tasted right and
+  was rated, but nothing there reached 5/5: the recipe moves the grind
+  `experiment_steps = 1` and holds everything else. It tries the side toward the
+  middle of the time band first, then the other, never a setting this coffee has
+  already been pulled at, so the search ends by itself. One step is inside one
+  shot's time noise ([#deadband](#deadband)): this is judged by the cup, and a
+  wrong step costs one shot, after which the recipe goes back. Not while
+  the coffee is degassing, nor when the ratio or dose is already off.
+- **Keep it.** The last shot tasted right at a best setting that has reached 5/5:
+  the recipe is that 5/5 shot's own, yield and temperature included.
+- **Otherwise** the ordinary correction, including when a shot fails *at* the
+  best setting.
+
+The first two are labelled on the recipe, and the guardrails apply to all. Memory is per
+coffee and per setup; it does not know a new bag of the same coffee from the old.
 
 ---
 

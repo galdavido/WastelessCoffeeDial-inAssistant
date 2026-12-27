@@ -44,8 +44,10 @@ from .brewing import (
     correct,
     for_roast,
     normalised_time,
+    tasted_right,
 )
 from .calibration import fit_setup
+from .next_step import corrected_recipe
 from .time_models import (
     EngineTimeModel,
     PriorOnlyTimeModel,
@@ -80,6 +82,47 @@ class Metric:
             )
             line += f"  [baselines: {comparisons}]"
         return line
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """A stored recommendation and the shot that was logged against it."""
+
+    source: str
+    proposed_clicks: float | None
+    shot: ShotRecord
+
+
+def outcome_table(outcomes: Sequence[Outcome], step_clicks: float = 1.0) -> str:
+    """Engine and AI side by side: how the shots that followed them tasted.
+
+    "Followed" means pulled within one grinder step of the proposal. Counts
+    come first because they are small: this is a tally, not a verdict.
+    """
+    lines = ["Shots that followed a recommendation:"]
+    for source in sorted({o.source for o in outcomes}):
+        linked = [o for o in outcomes if o.source == source]
+        followed = [
+            o.shot
+            for o in linked
+            if o.proposed_clicks is not None
+            and o.shot.grind_clicks is not None
+            and abs(o.shot.grind_clicks - o.proposed_clicks) <= step_clicks
+        ]
+        right = sum(1 for s in followed if tasted_right(s))
+        ratings = [s.rating for s in followed if s.rating is not None]
+        rated = (
+            f"mean rating {statistics.fmean(ratings):.2f} (n={len(ratings)})"
+            if ratings
+            else "none rated"
+        )
+        lines.append(
+            f"  {source:<7} linked {len(linked)}, followed {len(followed)}, "
+            f"tasted right {right}, {rated}"
+        )
+    if len(lines) == 1:
+        lines.append("  none linked yet")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -121,7 +164,12 @@ def direction_agreement(
     caps: GrinderCaps,
     machine: MachineCaps,
 ) -> tuple[Metric, Metric]:
-    """M1 and M2, over consecutive shots that led to an improvement."""
+    """M1 and M2, over a coffee's consecutive shots that led to an improvement.
+
+    Each shot is paired with the previous one of the *same* coffee, and the
+    engine is asked exactly as the app would have asked it at that moment:
+    every shot pulled up to then, through the same ``corrected_recipe()``.
+    """
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
     measured = sorted(_measured(shots), key=lambda s: s.created_at or epoch)
     agree = 0
@@ -130,7 +178,12 @@ def direction_agreement(
     always_finer_agree = 0
     pairs = 0
 
-    for before, after in zip(measured, measured[1:], strict=False):
+    for i, after in enumerate(measured):
+        past = measured[:i][::-1]  # newest first, as the database returns them
+        bean_history = [s for s in past if s.bean_id == after.bean_id]
+        if not bean_history:
+            continue
+        before = bean_history[0]
         if before.grind_clicks is None or after.grind_clicks is None:
             continue
         # Judged by the band the engine would have used for this coffee.
@@ -139,20 +192,19 @@ def direction_agreement(
             continue
         pairs += 1
 
-        prior = beta_prior(caps)
-        fit = fit_setup([before], caps, prior)
+        fit = fit_setup(past, caps, beta_prior(caps), bean_id=after.bean_id)
         # Asked at the dose the next shot was actually pulled at, as the app
         # would be when the user changes it.
-        recipe = correct(
-            before,
+        recipe = corrected_recipe(
+            bean_history,
             bean_target,
-            fit.beta,
             caps,
             machine,
+            fit,
+            days_since_roast=after.days_since_roast,
+            roast_level_ord=before.roast_level_ord,
             dose_g=after.dose_g,
-            gamma=fit.gamma,
         )
-        recipe = apply_guardrails(recipe, caps, machine, [before], bean_target)
         if recipe.grind_clicks is None:
             continue
 

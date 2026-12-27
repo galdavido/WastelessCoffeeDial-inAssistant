@@ -15,15 +15,19 @@ from __future__ import annotations
 
 import argparse
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from database.database import SessionLocal
-from database.models import BrewSetup
+from database.models import Bean, BrewSetup, DialInLog, Recommendation, as_float
 
 from .auth import single_user_owner
 from .brewing import GrinderCaps, target_for
 from .engine import grinder_caps, machine_caps
-from .eval_harness import backtest, compare_models
-from .retrieval import fetch_calibration_shots
+from .eval_harness import Outcome, backtest, compare_models, outcome_table
+from .retrieval import fetch_calibration_shots, to_shot_record
 from .time_models import (
+    AnchoredTimeModel,
     BeanMeanTimeModel,
     EngineTimeModel,
     PriorOnlyTimeModel,
@@ -36,6 +40,8 @@ def comparison_models(caps: GrinderCaps) -> list[TimeModel]:
     models: list[TimeModel] = [
         EngineTimeModel(caps),
         PriorOnlyTimeModel(caps),
+        AnchoredTimeModel(caps, all_shots=False, name="last_shot"),
+        AnchoredTimeModel(caps, all_shots=True, name="all_shots"),
         BeanMeanTimeModel(),
     ]
     try:
@@ -48,6 +54,20 @@ def comparison_models(caps: GrinderCaps) -> list[TimeModel]:
     else:
         models += challengers()
     return models
+
+
+def linked_outcomes(db: Session, owner: str, setup_id: int) -> list[Outcome]:
+    """Every shot on this setup that was logged against a recommendation."""
+    rows = db.execute(
+        select(DialInLog, Bean, Recommendation.source, Recommendation.grind_clicks)
+        .join(Bean, DialInLog.bean_id == Bean.id)
+        .join(Recommendation, DialInLog.recommendation_id == Recommendation.id)
+        .where(DialInLog.owner == owner, DialInLog.setup_id == setup_id)
+    ).tuples()
+    return [
+        Outcome(source, as_float(clicks), to_shot_record(log, bean))
+        for log, bean, source, clicks in rows
+    ]
 
 
 def run(
@@ -85,6 +105,7 @@ def run(
                 )
             report = backtest(shots, target_for(), caps, machine)
             print(report.render())
+            print(outcome_table(linked_outcomes(db, owner, setup.id), caps.step_clicks))
             if compare:
                 print()
                 models = comparison_models(caps)

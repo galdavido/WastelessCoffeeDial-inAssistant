@@ -40,7 +40,6 @@ from .brewing import (
     beta_prior,
     clicks_for_target,
     cold_start_clicks,
-    correct,
     dose_reduction,
     dose_term,
     finest_useful_clicks,
@@ -49,7 +48,6 @@ from .brewing import (
     preinfusion_experiment,
     prep_advice,
     resistance_disagreement,
-    shot_noise,
     snap_to_step,
     target_for,
     temp_band_for_roast,
@@ -63,6 +61,7 @@ from .calibration import (
     slope_fit_ready,
     theil_sen_pairs,
 )
+from .next_step import corrected_recipe
 from .retrieval import (
     BeanFeatures,
     borrow_bean_offset,
@@ -75,7 +74,7 @@ from .retrieval import (
 
 # Stored with every recommendation, so a backtest can tell engines apart.
 # Bump it whenever a change can move a recipe number or the advice.
-ENGINE_VERSION = "1.2.0"
+ENGINE_VERSION = "1.3.0"
 
 
 @dataclass(frozen=True)
@@ -186,19 +185,22 @@ def recommend(
     protocol: str | None = None
     basis: Basis
     if bean_history:
-        # Correct from the most recent measured shot of this coffee.
-        recipe = correct(
-            bean_history[0],
+        # From this coffee's own shots: back to its best, a small experiment,
+        # or a correction of the last one. Already guarded, with the channeling
+        # floor drawn from this coffee alone: its signs compare normalised
+        # times against each other and read the finest setting that has
+        # *tasted* right, and delta_bean is precisely the statement that those
+        # are not comparable across coffees. A dense natural at 36 would
+        # otherwise hold a washed Ethiopian at a floor it has no reason to obey.
+        recipe = corrected_recipe(
+            bean_history,
             target,
-            calibration.beta,
             caps,
             machine_spec,
+            calibration,
             days_since_roast=days,
             roast_level_ord=roast_ord,
             dose_g=dose_g,
-            gamma=calibration.gamma,
-            noise_ln=shot_noise(bean_history)[0],
-            replicates=bean_history,
         )
         basis = "calibrated" if calibration.is_fitted else "history"
     else:
@@ -213,26 +215,19 @@ def recommend(
             days,
             dose_g if dose_g is not None else default_dose_g,
         )
+        # No shots of its own, so the floor falls back to the whole setup,
+        # which is the conservative direction: more triggers, not fewer.
+        recipe = apply_guardrails(
+            recipe,
+            caps,
+            machine_spec,
+            history,
+            target,
+            calibration.beta,
+            calibration.gamma,
+        )
 
     recipe = replace(recipe, basis=basis, confidence=calibration.confidence)
-    # The channeling floor is bean-scoped for the same reason the anchor is.
-    # Its signs compare normalised times against each other ("a finer shot
-    # that ran faster than the law predicts") and read the finest setting
-    # that has *tasted* right -- and delta_bean is precisely
-    # the statement that those are not comparable across coffees. A dense
-    # natural at 36 would otherwise hold a washed Ethiopian at a floor it has
-    # no reason to obey. A coffee with no shots of its own falls back to the
-    # setup, which is the conservative direction: more triggers, not fewer.
-    recipe = apply_guardrails(
-        recipe,
-        caps,
-        machine_spec,
-        bean_history or history,
-        target,
-        calibration.beta,
-        calibration.gamma,
-    )
-
     # Pre-infusion: a second resistance reading, and advice once there is
     # enough of it to say anything honest.
     prep_notes: list[str] = []
@@ -442,6 +437,7 @@ def persist_recommendation(
             "preinfusion_s": recipe.preinfusion_s,
             "pause_s": recipe.pause_s,
             "prep_experiment": result.prep_experiment,
+            "step": recipe.step,
             "suggestion_dose_g": result.suggestion.dose_g
             if result.suggestion is not None
             else None,
@@ -471,6 +467,7 @@ def serialize_result(result: EngineResult) -> dict[str, Any]:
             "basis": recipe.basis,
             "confidence": recipe.confidence,
             "guardrails_hit": list(recipe.guardrails_hit),
+            "step": recipe.step,
         },
         "rationale": {
             "headline": result.rationale.headline,

@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .brewing import Basis
+from .brewing import Basis, Step
 
 
 class _Strict(BaseModel):
@@ -46,6 +46,8 @@ class RecipeOut(_Strict):
     basis: Basis
     confidence: float
     guardrails_hit: list[str]
+    # "return_to_best" or a deliberate "experiment"; null for a correction.
+    step: Step | None
 
 
 class RationaleOut(_Strict):
@@ -99,6 +101,23 @@ class RecommendationOut(_Strict):
     tier: str
     protocol: str | None
     suggestion: SuggestionOut | None
+
+
+class AiSuggestionOut(_Strict):
+    """``POST /api/ai-suggestion``: the model's numbers, never the engine's."""
+
+    recommendation_id: int
+    grind_clicks: float
+    dose_g: float
+    yield_g: float
+    brew_temp_c: float | None
+    target_time_lo_s: float
+    target_time_hi_s: float
+    headline: str
+    why: str
+    what_to_watch: str
+    confidence: Literal["low", "medium", "high"]
+    similar_coffees: int
 
 
 class BeanSavedOut(_Strict):
@@ -377,6 +396,8 @@ class DoseSavedOut(_Strict):
 class VersionOut(_Strict):
     asset_version: int | None
     engine_version: str
+    # Whether the experimental AI card is switched on here.
+    ai_suggestion: bool
 
 
 class WhoamiOut(_Strict):
