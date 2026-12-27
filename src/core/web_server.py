@@ -24,6 +24,9 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 logger = logging.getLogger("wcda")
+# Set here too: alembic.ini puts the root logger at WARNING when the migrations
+# run, which would hide everything the app reports after startup.
+logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
 
 @asynccontextmanager
