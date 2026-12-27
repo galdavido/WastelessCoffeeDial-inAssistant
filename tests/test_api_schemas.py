@@ -106,8 +106,8 @@ class TestGearSerializersMatchTheirModels(unittest.TestCase):
         setup = BrewSetup(id=5, owner="me", name="Home")
         setup.grinder = _grinder()
         setup.machine = _machine()
-        GearOut.model_validate(serialize_gear(setup, "me"))
-        GearOut.model_validate(serialize_gear(None, "me"))
+        GearOut.model_validate({**serialize_gear(setup, "me"), "can_look_up": True})
+        GearOut.model_validate({**serialize_gear(None, "me"), "can_look_up": True})
 
 
 class TestTheModelsAreStrict(unittest.TestCase):

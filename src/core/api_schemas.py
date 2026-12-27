@@ -349,6 +349,25 @@ class GearOut(_Strict):
 
     grinder: EquipmentOut | None
     machine: EquipmentOut | None
+    # Whether this server can search for what a new entry can do.
+    can_look_up: bool
+
+
+class GearLookupValueOut(_Strict):
+    field: str
+    value: bool | float | str
+    source_url: str
+    # Only one site says so.
+    single_source: bool
+
+
+class GearLookupOut(_Strict):
+    """A search for one product. ``values`` fills once ``status`` is done."""
+
+    id: int
+    status: Literal["queued", "running", "done", "failed"]
+    ahead: int
+    values: list[GearLookupValueOut]
 
 
 class EquipmentLibraryOut(_Strict):

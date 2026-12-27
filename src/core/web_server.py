@@ -15,6 +15,7 @@ from core.admin_routes import register_admin_routes
 from core.auth import auth_mode, check_auth_config, warn_if_misconfigured
 from core.bean_lookup import start_nightly
 from core.db_bootstrap import run_migrations, seed_baseline_equipment
+from core.gear_lookup import start_gear_lookups
 from core.housekeeping import start_housekeeping
 from core.mailer import warn_if_logging_codes
 from core.routes import register_routes
@@ -47,10 +48,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         warn_if_logging_codes()
     warn_if_half_configured()
     nightly = start_nightly()
+    gear_lookups = start_gear_lookups()
     housekeeping = start_housekeeping()
     logger.info("Startup complete.")
     yield
-    for stop in (nightly, housekeeping):
+    for stop in (nightly, gear_lookups, housekeeping):
         if stop is not None:
             stop.set()
 

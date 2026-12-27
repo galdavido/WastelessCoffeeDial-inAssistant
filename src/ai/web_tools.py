@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -34,6 +35,10 @@ MODEL_TIMEOUT_S = 180
 PULL_TIMEOUT_S = 3600
 # Search engines block an address that asks too fast.
 SEARCH_PAUSE_S = 5.0
+
+# Held while a batch of pages is read: the two lookups share one small GPU, and
+# each unloads the model when it is done.
+model_lock = threading.Lock()
 
 _USER_AGENT = "Mozilla/5.0 (compatible; coffee-lookup/1.0)"
 

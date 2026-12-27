@@ -12,6 +12,7 @@ the security property worth pinning down in a test.
 from __future__ import annotations
 
 import os
+import re
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -299,6 +300,23 @@ class TestComposeHostnamesAreUnambiguous(unittest.TestCase):
         self.assertIn("wcda-dev-db", compose)
         self.assertNotIn("@db:5432", compose)
         self.assertNotIn("POSTGRES_HOST: db\n", compose)
+
+    def test_no_database_is_on_the_lookup_network(self) -> None:
+        """Every app that may look gear up shares it, so a `db` there would be
+        the same trap again. Dev's own app has no sign-in: it stays off too."""
+        for name, expected in (
+            ("compose.yaml", {"searxng", "ollama"}),
+            ("compose.lookup.yaml", {"web"}),
+        ):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            services = re.split(r"^\w", text.split("\nservices:\n")[1], flags=re.M)[0]
+            blocks = re.split(r"^  ([\w-]+):\n", services, flags=re.M)[1:]
+            on_it = {
+                service
+                for service, body in zip(blocks[::2], blocks[1::2], strict=True)
+                if "networks: [default, lookup]" in body or "      - lookup\n" in body
+            }
+            self.assertEqual(on_it, expected, name)
 
     def test_the_accounts_stack_has_an_alias_of_its_own(self) -> None:
         compose = (ROOT / "compose.accounts.yaml").read_text(encoding="utf-8")

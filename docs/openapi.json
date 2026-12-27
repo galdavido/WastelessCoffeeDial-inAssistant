@@ -1668,10 +1668,123 @@
         "title": "GearInput",
         "type": "object"
       },
+      "GearLookupInput": {
+        "properties": {
+          "brand": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Brand",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "grinder",
+              "espresso_machine"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "brand",
+          "model"
+        ],
+        "title": "GearLookupInput",
+        "type": "object"
+      },
+      "GearLookupOut": {
+        "additionalProperties": false,
+        "description": "A search for one product. ``values`` fills once ``status`` is done.",
+        "properties": {
+          "ahead": {
+            "title": "Ahead",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/GearLookupValueOut"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "ahead",
+          "values"
+        ],
+        "title": "GearLookupOut",
+        "type": "object"
+      },
+      "GearLookupValueOut": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "single_source": {
+            "title": "Single Source",
+            "type": "boolean"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "source_url",
+          "single_source"
+        ],
+        "title": "GearLookupValueOut",
+        "type": "object"
+      },
       "GearOut": {
         "additionalProperties": false,
         "description": "What the user brews with; null until they have chosen.",
         "properties": {
+          "can_look_up": {
+            "title": "Can Look Up",
+            "type": "boolean"
+          },
           "grinder": {
             "anyOf": [
               {
@@ -1695,7 +1808,8 @@
         },
         "required": [
           "grinder",
-          "machine"
+          "machine",
+          "can_look_up"
         ],
         "title": "GearOut",
         "type": "object"
@@ -3268,6 +3382,85 @@
           }
         },
         "summary": "Set Gear"
+      }
+    },
+    "/api/gear/lookup": {
+      "post": {
+        "description": "Search for what a product can do, or return what was already found.",
+        "operationId": "look_up_api_gear_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GearLookupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearLookupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Look Up"
+      }
+    },
+    "/api/gear/lookup/{lookup_id}": {
+      "get": {
+        "description": "How a search is going. Anyone's: it says nothing about who asked.",
+        "operationId": "get_lookup_api_gear_lookup__lookup_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lookup_id",
+            "required": true,
+            "schema": {
+              "title": "Lookup Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GearLookupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lookup"
       }
     },
     "/api/log-images/{image_name}": {

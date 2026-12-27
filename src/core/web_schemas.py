@@ -3,11 +3,21 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 # Names typed by a person: a coffee, a roaster, a grinder, a setup. The cap is
 # far above anything real and only stops a runaway paste reaching the table.
 Name = Annotated[str, Field(max_length=200)]
+# Goes out to search engines and into a prompt, so it is kept short.
+ProductName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
 PositiveGrams = Annotated[float, Field(gt=0)]
 
 
@@ -85,6 +95,12 @@ class DoseUpdate(BaseModel):
 class GearInput(BaseModel):
     grinder_id: int
     machine_id: int
+
+
+class GearLookupInput(BaseModel):
+    type: Literal["grinder", "espresso_machine"]
+    brand: ProductName
+    model: ProductName
 
 
 class EquipmentInput(BaseModel):

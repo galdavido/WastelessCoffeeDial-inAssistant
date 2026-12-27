@@ -8,19 +8,26 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import ColumnElement, or_
 from sqlalchemy.orm import Session
 
-from database.models import BrewSetup, DialInLog, Equipment, Recommendation
+from database.models import BrewSetup, DialInLog, Equipment, GearLookup, Recommendation
 
 from ..api_schemas import (
     DoseOut,
     DoseSavedOut,
     EquipmentLibraryOut,
     EquipmentSavedOut,
+    GearLookupOut,
     GearOut,
     StatusOut,
 )
 from ..auth import get_owner
 from ..db_session import get_db
-from ..parsing import as_non_empty_text
+from ..gear_lookup import (
+    LookupRefused,
+    gear_lookup_enabled,
+    request_lookup,
+    serialize_lookup,
+)
+from ..parsing import as_non_empty_text, normalize_label
 from ..setups import (
     choose_gear,
     get_active_setup,
@@ -34,6 +41,7 @@ from ..web_schemas import (
     DoseUpdate,
     EquipmentInput,
     GearInput,
+    GearLookupInput,
 )
 from .common import server_error
 
@@ -168,12 +176,16 @@ def _drop_unbrewed_pairs(db: Session, equipment_id: int, owner: str) -> None:
 # --- what the user brews with -------------------------------------------------
 
 
+def _gear_out(setup: BrewSetup | None, owner: str) -> dict[str, Any]:
+    return {**serialize_gear(setup, owner), "can_look_up": gear_lookup_enabled()}
+
+
 @router.get("/api/gear", response_model=GearOut)
 def get_gear(
     db: Session = Depends(get_db), owner: str = Depends(get_owner)
 ) -> dict[str, Any]:
     """The current grinder and machine; null for a user who has not chosen."""
-    return serialize_gear(get_active_setup(db, owner), owner)
+    return _gear_out(get_active_setup(db, owner), owner)
 
 
 @router.put("/api/gear", response_model=GearOut)
@@ -184,10 +196,41 @@ def set_gear(
 ) -> dict[str, Any]:
     grinder, machine = _chosen_equipment(db, body, owner)
     try:
-        return serialize_gear(choose_gear(db, owner, grinder, machine), owner)
+        return _gear_out(choose_gear(db, owner, grinder, machine), owner)
     except Exception as exc:
         db.rollback()
         raise server_error(exc, "save your gear") from exc
+
+
+@router.post("/api/gear/lookup", response_model=GearLookupOut)
+def look_up(
+    body: GearLookupInput,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> dict[str, Any]:
+    """Search for what a product can do, or return what was already found."""
+    if not gear_lookup_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not normalize_label(body.brand) or not normalize_label(body.model):
+        raise HTTPException(status_code=400, detail="Enter the maker and the model.")
+    try:
+        row = request_lookup(db, owner, body.type, body.brand, body.model)
+    except LookupRefused as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    return serialize_lookup(db, row)
+
+
+@router.get("/api/gear/lookup/{lookup_id}", response_model=GearLookupOut)
+def get_lookup(
+    lookup_id: int,
+    db: Session = Depends(get_db),
+    _owner: str = Depends(get_owner),
+) -> dict[str, Any]:
+    """How a search is going. Anyone's: it says nothing about who asked."""
+    row = db.get(GearLookup, lookup_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Search not found")
+    return serialize_lookup(db, row)
 
 
 # --- equipment ---------------------------------------------------------------

@@ -49,6 +49,12 @@ class AccountDataTestCase(FlowTestCase, AccountsTestCase):
             )
         )
         owner = self.owner(browser)
+        self.sql(
+            "INSERT INTO gear_lookups "
+            "(owner, kind, brand_key, model_key, brand, model, status, created_at) "
+            "VALUES (:o, 'grinder', 'x', :o, 'X', 'Y', 'done', now())",
+            o=owner,
+        )
         empty = [table for table, count in self.rows(owner).items() if not count]
         self.assertEqual(empty, [], "tables this test does not fill")
         folder = uploads_dir()
