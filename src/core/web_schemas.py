@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from .parsing import parse_grind_clicks
+
 # Names typed by a person: a coffee, a roaster, a grinder, a setup. The cap is
 # far above anything real and only stops a runaway paste reaching the table.
 Name = Annotated[str, Field(max_length=200)]
@@ -21,7 +23,27 @@ Name = Annotated[str, Field(max_length=200)]
 ProductName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
 ]
-PositiveGrams = Annotated[float, Field(gt=0)]
+
+
+# Limits far outside anything real. They catch a slipped decimal separator or a
+# timer left running with a message that says so, where the database would refuse
+# the number with a bare error, or the engine would take it for a measurement.
+PositiveGrams = Annotated[float, Field(allow_inf_nan=False, gt=0, le=200)]
+Grams = Annotated[float, Field(allow_inf_nan=False, ge=0, le=2000)]
+Seconds = Annotated[float, Field(allow_inf_nan=False, ge=0, le=3600)]
+# Its column holds three digits and a tenth.
+PrepSeconds = Annotated[float, Field(allow_inf_nan=False, ge=0, le=999)]
+Clicks = Annotated[float, Field(allow_inf_nan=False, ge=-9999, le=9999)]
+
+
+def _dial_can_show(value: str) -> str:
+    clicks = parse_grind_clicks(value)
+    if clicks is not None and abs(clicks) > 9999:
+        raise ValueError("That is not a grind setting")
+    return value
+
+
+GrindSetting = Annotated[str, Field(max_length=100), AfterValidator(_dial_can_show)]
 
 
 def _not_in_the_future(value: date) -> date:
@@ -36,27 +58,29 @@ RoastDate = Annotated[date, AfterValidator(_not_in_the_future)]
 
 class FeedbackRequest(BaseModel):
     coffee_data: dict[str, Any]
-    actual_grind: str | None = None
-    dose_g: float | None = None
+    actual_grind: GrindSetting | None = None
+    dose_g: PositiveGrams | None = None
     image_name: str | None = None
     # Measured outcome. All optional, and absent means unmeasured -- never
     # substituted with a default, because calibration reads these as truth.
-    yield_g: float | None = None
+    yield_g: Grams | None = None
     # A float, even though the column is whole seconds: the wizard's timer
     # reports tenths, and an int here rejected every timed shot outright.
     # Rounding to the second happens on the way into the row.
-    time_s: float | None = None
+    time_s: Seconds | None = None
     taste_axis: (
         Literal["very_sour", "sour", "balanced", "bitter", "very_bitter"] | None
     ) = None
     astringent: bool | None = None
     # Optional 1-5 score; an older cached client sends none.
     rating: Annotated[int, Field(ge=1, le=5)] | None = None
-    brew_temp_c: float | None = None
+    brew_temp_c: Annotated[float, Field(allow_inf_nan=False, ge=0, le=150)] | None = (
+        None
+    )
     # Pre-infusion duration and the rest before the pull. Covariates, not
     # part of time_s -- see docs/science.md#preinfusion.
-    preinfusion_s: float | None = None
-    pause_s: float | None = None
+    preinfusion_s: PrepSeconds | None = None
+    pause_s: PrepSeconds | None = None
     # What was on screen when the shot was pulled: the engine's recipe and, if
     # it was asked for, the AI's. Both are stored; neither is "the one followed".
     recommendation_id: int | None = None
@@ -116,6 +140,10 @@ class GearLookupInput(BaseModel):
     model: ProductName
 
 
+# In Celsius, and a Fahrenheit number is refused rather than believed.
+BrewerTemp = Annotated[float, Field(allow_inf_nan=False, ge=50, le=110)]
+
+
 class EquipmentInput(BaseModel):
     """An equipment entry, and what the hardware can physically do.
 
@@ -129,28 +157,46 @@ class EquipmentInput(BaseModel):
     type: Literal["grinder", "espresso_machine"]
     brand: Name
     model: Name
-    grind_min_clicks: float | None = None
-    grind_max_clicks: float | None = None
-    grind_step_clicks: float | None = None
-    grind_um_per_click: float | None = None
+    grind_min_clicks: Clicks | None = None
+    grind_max_clicks: Clicks | None = None
+    grind_step_clicks: (
+        Annotated[float, Field(allow_inf_nan=False, gt=0, le=90)] | None
+    ) = None
+    grind_um_per_click: (
+        Annotated[float, Field(allow_inf_nan=False, gt=0, le=1000)] | None
+    ) = None
     finer_direction: Literal["lower_is_finer", "higher_is_finer"] | None = None
     burr_type: Name | None = None
-    basket_size_g: float | None = None
-    temp_min_c: float | None = None
-    temp_max_c: float | None = None
+    basket_size_g: Annotated[float, Field(allow_inf_nan=False, ge=5, le=60)] | None = (
+        None
+    )
+    temp_min_c: BrewerTemp | None = None
+    temp_max_c: BrewerTemp | None = None
     temp_controllable: bool | None = None
     spec_source: Annotated[str, Field(max_length=2000)] | None = None
 
+    @model_validator(mode="after")
+    def _ranges_run_upwards(self) -> EquipmentInput:
+        low, high = self.grind_min_clicks, self.grind_max_clicks
+        if low is not None and high is not None and low >= high:
+            raise ValueError("The lowest number on the dial must be below the highest")
+        # These may be equal: some machines have one temperature.
+        cool, hot = self.temp_min_c, self.temp_max_c
+        if cool is not None and hot is not None and cool > hot:
+            raise ValueError("The min temp cannot be above the max temp")
+        return self
+
 
 class LogDetailsInput(BaseModel):
-    grind_setting: str | None = None
-    dose_g: float | None = None
-    yield_g: float | None = None
+    grind_setting: GrindSetting | None = None
+    # Zero means it was not measured, as in resolve_log_values.
+    dose_g: Annotated[float, Field(allow_inf_nan=False, ge=0, le=200)] | None = None
+    yield_g: Grams | None = None
     # Float for the same reason as FeedbackRequest.time_s: a typed "27.5"
     # must not be a validation error.
-    time_s: float | None = None
+    time_s: Seconds | None = None
     rating: int | None = None
-    tasting_notes: str | None = None
+    tasting_notes: Annotated[str, Field(max_length=4000)] | None = None
 
 
 class BeanRecordInput(BaseModel):

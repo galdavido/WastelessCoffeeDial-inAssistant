@@ -68,7 +68,7 @@ _SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data:; object-src 'none'; "
-        "base-uri 'self'; frame-ancestors 'none'"
+        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     ),
 }
 
@@ -95,6 +95,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             )
         if _must_revalidate(request.url.path):
             response.headers["Cache-Control"] = "no-cache"
+        elif request.url.path.startswith("/api/"):
+            # Somebody's own data: the next person at this browser must not get
+            # it from a cache. A bag photo sets its own.
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
 

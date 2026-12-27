@@ -66,7 +66,13 @@ def find_existing_bean(
 
 
 def match_bean(db: Any, owner: str, coffee_data: dict[str, Any]) -> Bean | None:
-    """The owner's stored bean for these scanned/typed fields, if any."""
+    """The owner's stored bean for these scanned/typed fields, if any.
+
+    Without a name there is nothing to know it by: two bags whose names could
+    not be read are not the same coffee.
+    """
+    if normalize_label(as_non_empty_text(coffee_data.get("name"))) == "unknown":
+        return None
     return find_existing_bean(
         db,
         owner,

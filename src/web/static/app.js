@@ -26,6 +26,10 @@ let currentImageName = null;
 // them back out of the prose — the prose is an explanation, not a source.
 let currentRecipe = null;
 let currentRecommendationId = null;
+/* Goes up whenever the bench is cleared for another coffee. An answer that was
+   asked for before that is dropped: a scan takes up to 45 seconds, and must not
+   put its bag under a shot being logged for the coffee opened meanwhile. */
+let benchTurn = 0;
 /* The experimental AI card. aiRequest numbers the asks, so an answer that
    arrives after the coffee or recipe changed is dropped. */
 let aiEnabled = false;
@@ -106,6 +110,7 @@ function clearRecommendation() {
 }
 
 function clearCoffee() {
+  benchTurn += 1;
   clearRecommendation();
   currentCoffeeData = null;
   currentBeanId = null;
@@ -307,6 +312,23 @@ window.addEventListener('unhandledrejection', (e) => {
   noteEvent('error', e.reason?.message ?? e.reason);
 });
 
+/* What the form calls the fields a refusal can name. */
+const FIELD_NAMES = {
+  actual_grind: 'Grind setting', grind_setting: 'Grind setting', dose_g: 'Dose',
+  yield_g: 'Out', time_s: 'Shot time', brew_temp_c: 'Temperature', rating: 'Rating',
+  preinfusion_s: 'Pre-infusion', pause_s: 'Rest', tasting_notes: 'Tasting notes',
+  roast_date: 'Roast date', grind_min_clicks: 'Lowest number on the dial',
+  grind_max_clicks: 'Highest number on the dial', grind_step_clicks: 'Click step',
+  grind_um_per_click: 'Microns per click', basket_size_g: 'Basket size',
+  temp_min_c: 'Min temp', temp_max_c: 'Max temp',
+};
+
+function refusedField(item) {
+  const text = item.msg.replace(/^Value error, /, '');
+  const field = FIELD_NAMES[item.loc?.at(-1)];
+  return field ? `${field}: ${text.replace(/^Input should/, 'should')}` : text;
+}
+
 function getApiErrorMessage(payload, fallback) {
   if (!payload) return fallback;
 
@@ -318,7 +340,7 @@ function getApiErrorMessage(payload, fallback) {
       .map(item => {
         if (typeof item === 'string') return item;
         if (item && typeof item === 'object') {
-          if (typeof item.msg === 'string') return item.msg;
+          if (typeof item.msg === 'string') return refusedField(item);
           if (typeof item.message === 'string') return item.message;
         }
         return null;
@@ -418,7 +440,8 @@ async function apiFetch(path, options) {
     res = await fetch(path, sent);
   } catch (err) {
     noteEvent('request', `${what} no answer`);
-    throw err;
+    // The browser's own words for this are "Load failed" or "Failed to fetch".
+    throw new TypeError('No connection. Try again.', { cause: err });
   }
   const errorCode = res.ok ? '' : ` [${res.headers.get('X-Request-ID') ?? '-'}]`;
   noteEvent('request', `${what} ${res.status} ${Date.now() - started} ms${errorCode}`);
@@ -576,7 +599,22 @@ function showTab(id, { push = true } = {}) {
   if (push && history.state?.tab !== id) history.pushState({ tab: id }, '');
 }
 
+/* Back closes what is on top first; it must not change the page under a dialog,
+   or leave a shot that is being timed. */
+function backFromLayer() {
+  const dialog = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
+  if (dialog) dismissDialog(dialog.id);
+  else if ($('shot-wizard').classList.contains('hidden')) return false;
+  else if (wizStep > 1) showWizStep(wizStep - 1);
+  else closeShotWizard();
+  return true;
+}
+
 window.addEventListener('popstate', (e) => {
+  if (signInWait || backFromLayer()) {
+    history.pushState({ tab: currentTab }, '');
+    return;
+  }
   showTab(e.state?.tab || 'tab-home', { push: false });
 });
 
@@ -622,6 +660,7 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
   const body = currentBeanId
     ? { bean_id: currentBeanId, dose_g: dose ?? null, explain }
     : { coffee_data: currentCoffeeData, dose_g: dose ?? null, explain };
+  const turn = benchTurn;
 
   try {
     const res = await apiFetch('/api/recommendation', {
@@ -630,13 +669,14 @@ async function refreshRecommendation({ dose, silent = false, explain = false } =
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
+    if (turn !== benchTurn) return false;
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not update recipe'));
 
     if (data.coffee_data) currentCoffeeData = data.coffee_data;
     renderRecipe(data);
     return true;
   } catch (err) {
-    if (!silent) showError('❌ ' + (err.message || 'Could not update recipe'));
+    if (!silent && turn === benchTurn) showError('❌ ' + (err.message || 'Could not update recipe'));
     return false;
   }
 }
@@ -744,13 +784,15 @@ function renderHistory(shots) {
 async function loadHistory(beanId) {
   const section = $('dial-in-history');
   if (!beanId) { if (section) section.hidden = true; return; }
+  const turn = benchTurn;
   try {
     const res = await apiFetch(`/api/beans/${beanId}/shots?limit=5`);
     const data = await res.json();
+    if (turn !== benchTurn) return;
     if (!res.ok) throw new Error('history unavailable');
     renderHistory(data.shots || []);
   } catch {
-    if (section) section.hidden = true;   // never block the recipe on this
+    if (section && turn === benchTurn) section.hidden = true;   // never block the recipe on this
   }
 }
 
@@ -769,7 +811,9 @@ async function openBean(entry) {
   setLoadingCopy('Working out your recipe…', 'Using your shots on this bag');
   showPanel('scan-loading');
 
+  const turn = benchTurn;
   const ok = await refreshRecommendation({ dose: null, explain: true });
+  if (turn !== benchTurn) return;
   if (!ok) {
     clearCoffee();
     showPanel('recipe-empty');
@@ -782,6 +826,29 @@ async function openBean(entry) {
   showPanel('recipe-view');
 }
 
+/* A phone photo is often 5 to 12 MB: slow to send away from home, and over the
+   server's limit of 8. The writing on a bag reads just as well at this size.
+   Whatever cannot be made smaller is sent as it is. */
+const SHRINK_ABOVE_BYTES = 2 * 1024 * 1024;
+const SENT_PHOTO_SIDE = 3000;
+
+async function smallerPhoto(file) {
+  if (file.size <= SHRINK_ABOVE_BYTES) return file;
+  try {
+    const photo = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, SENT_PHOTO_SIDE / Math.max(photo.width, photo.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(photo.width * scale);
+    canvas.height = Math.round(photo.height * scale);
+    canvas.getContext('2d').drawImage(photo, 0, 0, canvas.width, canvas.height);
+    photo.close();
+    const smaller = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.88); });
+    return smaller && smaller.size < file.size ? smaller : file;
+  } catch {
+    return file;
+  }
+}
+
 /* Journey 1: a scanned bag, usually one we have never seen. */
 async function analyzeFile(file) {
   clearCoffee();
@@ -789,13 +856,18 @@ async function analyzeFile(file) {
   setLoadingCopy('Reading the bag…', 'Then working out a starting recipe');
   showPanel('scan-loading');
 
-  const form = new FormData();
-  form.append('file', file);
+  const turn = benchTurn;
 
   try {
+    const form = new FormData();
+    form.append('file', await smallerPhoto(file), 'bag.jpg');
     const res = await apiFetch('/api/analyze', { method: 'POST', body: form });
-    const data = await res.json();
-    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Analysis failed'));
+    const data = await res.json().catch(() => ({}));
+    if (turn !== benchTurn) {
+      if (res.ok) showToast('You opened another coffee, so the scan was dropped.', 5000);
+      return;
+    }
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'The scan did not work. Try again.'));
 
     currentCoffeeData = data.coffee_data;
     currentBeanId = data.coffee_data?.bean_id ?? null;
@@ -808,6 +880,7 @@ async function analyzeFile(file) {
     loadHistory(currentBeanId);
     showPanel('recipe-view');
   } catch (err) {
+    if (turn !== benchTurn) return;
     clearCoffee();
     showPanel('recipe-empty');
     showTab('tab-home');
@@ -960,9 +1033,9 @@ async function loadRecents() {
   if (!cachedCoffees) list.innerHTML = '<div class="logs-empty">Loading your coffees…</div>';
 
   try {
-    const response = await apiFetch('/api/logs?limit=20');
-    const data = await response.json();
-    if (!response.ok) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
+    const response = await apiFetch('/api/logs?limit=50');
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(getApiErrorMessage(data, 'Failed to load coffees'));
     if (request !== recentsRequest) return;
     cachedCoffees = data.entries || [];
     renderRecents();
@@ -1227,7 +1300,7 @@ async function saveRecordFromForm({ ifExists = 'ask' } = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Save failed'));
     if (data.existing) {
       showExistingInForm(data);
@@ -1249,7 +1322,7 @@ async function deleteRecord(entry) {
 
   try {
     const res = await apiFetch(`/api/logs/${beanId}`, { method: 'DELETE' });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Delete failed'));
     // If the deleted coffee is the one on the bench, take it off.
     if (currentBeanId === beanId) {
@@ -2652,6 +2725,8 @@ async function saveFeedback(worked) {
     ? worked.dose
     : (currentScanDose() ?? currentCoffeeData.preferred_dose_g ?? null);
   const num = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+  // Nobody pre-infuses for five minutes: the timer was left running.
+  const prep = (v) => (num(v) !== null && v <= 300 ? v : null);
   if (num(worked?.brew_temp_c) !== null) lastBrewTempC = worked.brew_temp_c;
 
   try {
@@ -2669,8 +2744,8 @@ async function saveFeedback(worked) {
         taste_axis:     worked?.taste_axis ?? null,
         rating:         worked?.rating ?? null,
         astringent:     worked?.astringent ?? null,
-        preinfusion_s:  num(worked?.preinfusion_s),
-        pause_s:        num(worked?.pause_s),
+        preinfusion_s:  prep(worked?.preinfusion_s),
+        pause_s:        prep(worked?.pause_s),
         brew_temp_c:    num(worked?.brew_temp_c),
         recommendation_id: currentRecommendationId,
         ai_recommendation_id: aiSuggestion?.recommendation_id ?? null,
@@ -2692,6 +2767,7 @@ async function saveFeedback(worked) {
 
     soundKeepShot(wizMarks);
     closeShotWizard();
+    hideToast();  // an earlier try's error is no longer true
     // That recommendation has been consumed. Clearing it here is what stops
     // a second shot being logged against the same recommendation_id.
     clearRecommendation();
@@ -3522,7 +3598,7 @@ async function putJson(url, body, successMsg) {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const d = await res.json();
+      const d = await res.json().catch(() => ({}));
       throw new Error(getApiErrorMessage(d, 'Update failed'));
     }
     showToast('' + successMsg);

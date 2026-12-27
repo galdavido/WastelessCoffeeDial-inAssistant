@@ -45,6 +45,8 @@ from ..engine import (
     serialize_result,
 )
 from ..parsing import parse_roast_date
+from ..pictures import clean_jpeg
+from ..request_id import request_id
 from ..setups import get_default_dose_g
 from ..shots import known_bean, save_shot
 from ..uploads import owns_upload, record_upload, uploads_dir
@@ -56,11 +58,13 @@ logger = logging.getLogger("wcda.routes")
 router = APIRouter()
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+# The kept photo is for looking at on a phone.
+_KEPT_PHOTO_SIDE = 2000
 # What Pillow can decode as installed. HEIC/HEIF used to be listed here too,
 # but with no HEIF plugin every such upload failed at decode; phones convert
 # HEIC to JPEG for a web upload anyway.
 _ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
-_ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_BY_HAND = "or tap the pencil on Home to enter the coffee by hand."
 
 
 def _basket_g(setup: BrewSetup | None) -> float | None:
@@ -141,10 +145,6 @@ def analyze_image(
             status_code=400, detail="File must be a JPEG, PNG or WebP image."
         )
 
-    suffix = os.path.splitext(file.filename or "")[1].lower()
-    if suffix not in _ALLOWED_IMAGE_EXTS:
-        suffix = ".jpg"
-
     # One byte past the limit is enough to know it is too big, without
     # reading an arbitrarily large upload into memory first.
     content = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -161,17 +161,30 @@ def analyze_image(
             status_code=429,
             detail="No more bag scans today. Tap the pencil to enter the coffee by hand.",
         )
+    db.rollback()  # hold no connection while the model reads, up to 45 s
     try:
         coffee_data = analyze_coffee_bag(content)
     except VisionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Only in the log: it can quote the provider's answer.
+        logger.warning("[%s] bag not read: %s", request_id(), exc)
+        raise HTTPException(
+            status_code=422,
+            detail=f"The bag could not be read this time. Try again, {_BY_HAND}",
+        ) from exc
+    if not (coffee_data.get("name") or coffee_data.get("roaster")):
+        raise HTTPException(
+            status_code=422,
+            detail="No coffee name was found on that photo. Try again with the "
+            f"front of the bag, {_BY_HAND}",
+        )
 
     folder = uploads_dir()
     if folder is not None:
-        image_name = f"{uuid.uuid4().hex}{suffix}"
+        image_name = f"{uuid.uuid4().hex}.jpg"
         path = folder / image_name
         try:
-            path.write_bytes(content)
+            # Not the file as it came: that says where it was taken.
+            path.write_bytes(clean_jpeg(content, _KEPT_PHOTO_SIDE))
             record_upload(db, owner, image_name)
             coffee_data["image_name"] = image_name
         except Exception:
