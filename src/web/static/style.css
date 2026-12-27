@@ -360,6 +360,17 @@ body.modal-open .tab-panel { overflow: hidden; }
   border-radius: 20px; padding: 3px 10px; font-size: 12px; font-weight: 500;
 }
 
+/* "You already have this coffee", on the recipe and in the add form. */
+.known-coffee {
+  margin-top: 12px; padding: 10px 12px;
+  background: var(--bg-input); border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  font-size: 13px; color: var(--text-1); line-height: 1.45;
+}
+.known-coffee-form { margin: 12px 20px; }
+.known-coffee-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .rec-header {
   display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
 }

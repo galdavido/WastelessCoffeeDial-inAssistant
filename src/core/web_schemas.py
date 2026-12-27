@@ -4,12 +4,29 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # Names typed by a person: a coffee, a roaster, a grinder, a setup. The cap is
 # far above anything real and only stops a runaway paste reaching the table.
 Name = Annotated[str, Field(max_length=200)]
 PositiveGrams = Annotated[float, Field(gt=0)]
+
+
+def _not_in_the_future(value: date) -> date:
+    # A day of slack: the phone may already be on tomorrow's date.
+    if value > date.today() + timedelta(days=1):
+        raise ValueError("Roast date cannot be in the future")
+    return value
+
+
+RoastDate = Annotated[date, AfterValidator(_not_in_the_future)]
 
 
 class FeedbackRequest(BaseModel):
@@ -138,16 +155,23 @@ class BeanRecordInput(BaseModel):
     roast_level: Name
     # Typed by hand, so it is how a misread from the bag scan gets corrected.
     # Left out entirely (an older cached client), the stored date is kept.
-    roast_date: date | None = None
+    roast_date: RoastDate | None = None
     log: LogDetailsInput | None = None
 
-    @field_validator("roast_date")
-    @classmethod
-    def _not_in_the_future(cls, value: date | None) -> date | None:
-        # A day of slack: the phone may already be on tomorrow's date.
-        if value is not None and value > date.today() + timedelta(days=1):
-            raise ValueError("Roast date cannot be in the future")
-        return value
+
+class NewCoffeeInput(BeanRecordInput):
+    """A coffee added by hand.
+
+    With ``ask``, a coffee already in the library is reported instead of being
+    stored twice. The default adds it, which is what a cached client that does
+    not know the question expects.
+    """
+
+    if_exists: Literal["ask", "add"] = "add"
+
+
+class RoastDateInput(BaseModel):
+    roast_date: RoastDate
 
 
 class EmailInput(BaseModel):

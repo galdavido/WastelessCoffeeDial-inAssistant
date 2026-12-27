@@ -106,6 +106,61 @@ function clearCoffee() {
   currentCoffeeData = null;
   currentBeanId = null;
   currentImageName = null;
+  hideKnownCoffee();
+}
+
+/* "You already have this coffee", with its new bag's roast date on offer.
+   The date is only ever offered: a scan can misread one, and the recipe
+   depends on it. */
+let offeredRoastDate = null;
+
+function hideKnownCoffee() {
+  offeredRoastDate = null;
+  const box = $('known-coffee');
+  if (box) box.hidden = true;
+}
+
+function showKnownCoffee(newRoastDate) {
+  const box = $('known-coffee');
+  if (!box) return;
+  offeredRoastDate = newRoastDate || null;
+  const stored = currentCoffeeData?.roast_date;
+  let text = 'You already have this coffee, so this is its recipe.';
+  if (offeredRoastDate) {
+    text += ` The new bag was roasted ${offeredRoastDate}; `
+      + (stored ? `the recipe still uses ${stored}.` : 'no date is saved yet.');
+  }
+  $('known-coffee-text').textContent = text;
+  $('btn-use-roast-date').hidden = !offeredRoastDate;
+  box.hidden = false;
+}
+
+async function useOfferedRoastDate() {
+  const beanId = currentBeanId;
+  const roastDate = offeredRoastDate;
+  if (!beanId || !roastDate) return;
+  const btn = $('btn-use-roast-date');
+  btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/beans/${beanId}/roast-date`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roast_date: roastDate }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not update the roast date'));
+    // Another coffee may have been opened while this was saving.
+    if (currentBeanId !== beanId) return;
+    hideKnownCoffee();
+    if (await refreshRecommendation({ dose: currentScanDose() })) {
+      renderCoffeeCard(currentCoffeeData);
+      showToast('Roast date updated');
+    }
+  } catch (err) {
+    showError('❌ ' + (err.message || 'Could not update the roast date'));
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /* ── Keyboard dismissal (iOS 26) ───────────────────────────────────────── */
@@ -721,7 +776,7 @@ async function openBean(entry) {
   showPanel('recipe-view');
 }
 
-/* Journey 1: a bag we have never seen. */
+/* Journey 1: a scanned bag, usually one we have never seen. */
 async function analyzeFile(file) {
   clearCoffee();
   showTab('tab-recipe');
@@ -742,6 +797,7 @@ async function analyzeFile(file) {
     renderCoffeeCard(currentCoffeeData);
     renderRecipe(data);
     showRecipeDose(currentCoffeeData);
+    if (data.library_match) showKnownCoffee(data.library_match.new_roast_date);
 
     loadHistory(currentBeanId);
     showPanel('recipe-view');
@@ -818,6 +874,11 @@ on('btn-new-scan', 'click', () => {
 /* ── Coffees & settings wiring ─────────────────────────────────────────── */
 on('btn-add-log', 'click', () => openRecordEditor());
 on('btn-save-record', 'click', () => saveRecordFromForm());
+on('btn-add-separately', 'click', () => saveRecordFromForm({ ifExists: 'add' }));
+on('btn-open-existing', 'click', () => openExistingFromForm());
+on('btn-use-roast-date', 'click', () => useOfferedRoastDate());
+// The question was about what was typed then; changing it asks again on save.
+on('log-editor-dialog', 'input', () => showExistingInForm(null));
 on('btn-cancel-record', 'click', () => closeRecordEditor());
 on('setup-select', 'change', (event) => selectSetup(event.target.value));
 on('setup-chip', 'click', () => openSetupSwitch());
@@ -1067,6 +1128,7 @@ function renderLookupSources(box, entry) {
 
 function openRecordEditor(entry = null) {
   editingBeanId = entry ? Number(entry.bean_id) : null;
+  showExistingInForm(null);
   $('log-editor-title').textContent = editingBeanId ? 'Edit Record' : 'Add Record';
 
   $('form-roaster').value = entry?.roaster || '';
@@ -1093,7 +1155,36 @@ function closeRecordEditor() {
   closeDialog('log-editor-dialog');
 }
 
-async function saveRecordFromForm() {
+/* The coffee being added is already in the library: open that one, or add a
+   second one on purpose. `saved` is the server's answer, null to clear. */
+let existingBeanId = null;
+
+function showExistingInForm(saved) {
+  existingBeanId = saved ? Number(saved.bean_id) : null;
+  const box = $('form-existing');
+  if (!box) return;
+  box.hidden = !saved;
+  $('btn-save-record').hidden = Boolean(saved);
+  if (!saved) return;
+  const { name, roaster, shots_count: shots } = saved.existing;
+  const typedShot = ['form-grind-setting', 'form-dose', 'form-yield', 'form-time', 'form-rating', 'form-notes']
+    .some((id) => $(id).value.trim());
+  $('form-existing-text').textContent =
+    `You already have ${name} from ${roaster}, with ${shots} ${shots === 1 ? 'shot' : 'shots'}.`
+    + (typedShot ? ' Opening it discards the dial-in you typed here.' : '');
+}
+
+async function openExistingFromForm() {
+  const beanId = existingBeanId;
+  if (!beanId) return;
+  const typedDate = $('form-roast-date').value || null;
+  closeRecordEditor();
+  await openBean({ bean_id: beanId });
+  if (currentBeanId !== beanId || !currentCoffeeData) return;
+  showKnownCoffee(typedDate !== currentCoffeeData.roast_date ? typedDate : null);
+}
+
+async function saveRecordFromForm({ ifExists = 'ask' } = {}) {
   const payload = {
     roaster: $('form-roaster').value.trim(),
     name: $('form-name').value.trim(),
@@ -1116,6 +1207,8 @@ async function saveRecordFromForm() {
     return;
   }
 
+  if (!editingBeanId) payload.if_exists = ifExists;
+
   try {
     const url = editingBeanId ? `/api/logs/${editingBeanId}` : '/api/logs/manual';
     const method = editingBeanId ? 'PUT' : 'POST';
@@ -1126,6 +1219,10 @@ async function saveRecordFromForm() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(getApiErrorMessage(data, 'Save failed'));
+    if (data.existing) {
+      showExistingInForm(data);
+      return;
+    }
 
     closeRecordEditor();
     await loadRecents();

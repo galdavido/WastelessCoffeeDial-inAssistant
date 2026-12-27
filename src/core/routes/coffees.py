@@ -15,17 +15,23 @@ from sqlalchemy.orm import Session, selectinload
 
 from database.models import Bean, BrewSetup, DialInLog, Recommendation, as_float
 
-from ..api_schemas import BeanSavedOut, BeanShotsOut, CoffeeListOut, StatusOut
+from ..api_schemas import (
+    BeanSavedOut,
+    BeanShotsOut,
+    CoffeeCreatedOut,
+    CoffeeListOut,
+    StatusOut,
+)
 from ..auth import get_owner
 from ..bean_lookup import note_edit, sources
-from ..beans import latest_photo_log
+from ..beans import latest_photo_log, match_bean
 from ..brewing import is_finer, normalised_time, target_for, tasted_right
 from ..db_session import get_db
 from ..engine import grinder_caps
 from ..parsing import as_non_empty_text, roast_level_ordinal
 from ..retrieval import to_shot_record
 from ..shots import classify_data_quality, new_shot, resolve_log_values
-from ..web_schemas import BeanRecordInput
+from ..web_schemas import BeanRecordInput, NewCoffeeInput, RoastDateInput
 from .common import active_setup, server_error
 
 router = APIRouter()
@@ -242,14 +248,44 @@ def get_bean_shots(
     }
 
 
-@router.post("/api/logs/manual", response_model=BeanSavedOut)
+@router.put("/api/beans/{bean_id}/roast-date", response_model=BeanSavedOut)
+def update_roast_date(
+    bean_id: int,
+    body: RoastDateInput,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> dict[str, Any]:
+    """Move a coffee on to a new bag; its shots and other details stay."""
+    bean = _owned_bean(db, bean_id, owner)
+    bean.roast_date = body.roast_date
+    db.commit()
+    return {"status": "updated", "bean_id": bean_id}
+
+
+@router.post("/api/logs/manual", response_model=CoffeeCreatedOut)
 def create_coffee(
-    body: BeanRecordInput,
+    body: NewCoffeeInput,
     db: Session = Depends(get_db),
     owner: str = Depends(get_owner),
     setup: BrewSetup = Depends(active_setup),
 ) -> dict[str, Any]:
-    """Add a coffee by hand, with one shot on the active setup. All or nothing."""
+    """Add a coffee by hand, with one shot on the active setup. All or nothing.
+
+    With ``if_exists="ask"``, a coffee the scan would recognise is returned as
+    ``existing`` and nothing is stored.
+    """
+    if body.if_exists == "ask":
+        known = match_bean(db, owner, body.model_dump())
+        if known is not None:
+            return {
+                "status": "exists",
+                "bean_id": known.id,
+                "existing": {
+                    "name": known.name,
+                    "roaster": known.roaster,
+                    "shots_count": len(known.logs),
+                },
+            }
     try:
         bean = Bean(owner=owner)
         _apply_bean_fields(bean, body)
@@ -262,7 +298,7 @@ def create_coffee(
     except Exception as exc:
         db.rollback()
         raise server_error(exc, "create log") from exc
-    return {"status": "created", "bean_id": bean.id}
+    return {"status": "created", "bean_id": bean.id, "existing": None}
 
 
 @router.put("/api/logs/{bean_id}", response_model=BeanSavedOut)

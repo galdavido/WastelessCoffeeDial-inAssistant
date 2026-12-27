@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 from sqlalchemy import select
@@ -117,10 +118,23 @@ def similarity(target: BeanFeatures, candidate: BeanFeatures) -> float:
     return score
 
 
+def days_off_roast(roast_date: date | None, pulled: date) -> int | None:
+    """The coffee's age when a shot was pulled, or None when it is unknown.
+
+    A coffee keeps one roast date, moved on when a new bag is opened. A shot
+    pulled before it came from an earlier bag, whose date is gone.
+    """
+    if roast_date is None or pulled < roast_date:
+        return None
+    return (pulled - roast_date).days
+
+
 def to_shot_record(log: DialInLog, bean: Bean | None) -> ShotRecord:
-    days = None
-    if bean is not None and bean.roast_date is not None:
-        days = (log.created_at.date() - bean.roast_date).days
+    days = (
+        days_off_roast(bean.roast_date, log.created_at.date())
+        if bean is not None
+        else None
+    )
     return ShotRecord(
         dose_g=float(log.dose_g),
         setup_id=log.setup_id,
