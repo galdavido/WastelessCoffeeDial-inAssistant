@@ -1988,7 +1988,7 @@ def _direction(clicks: float, anchor: float, caps: GrinderCaps) -> str:
     return "same"
 
 
-def _rewrite_grind_note(
+def rewrite_grind_note(
     notes: list[str],
     recipe: Recipe,
     given: float,
@@ -2095,7 +2095,7 @@ def apply_guardrails(
             grind = snapped
 
         if held_by is not None and recipe.grind_clicks is not None:
-            notes, grind_note = _rewrite_grind_note(
+            notes, grind_note = rewrite_grind_note(
                 notes, recipe, grind, recipe.grind_clicks, held_by, grinder
             )
 

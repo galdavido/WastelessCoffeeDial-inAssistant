@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -181,6 +182,11 @@ class DialInLog(Base):
     # the shot time.
     preinfusion_s: Mapped[float | None] = mapped_column(Numeric(4, 1), nullable=True)
     pause_s: Mapped[float | None] = mapped_column(Numeric(4, 1), nullable=True)
+    # Nothing came out (0019): no time, weight or taste, so never 'measured'.
+    # The setting still says something -- see core.choked.
+    choked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     # Optional forever: no code path may require a refractometer.
     tds_pct: Mapped[float | None] = mapped_column(Numeric(4, 2), nullable=True)
     # 'measured' | 'partial' | 'synthetic' | 'imported'.

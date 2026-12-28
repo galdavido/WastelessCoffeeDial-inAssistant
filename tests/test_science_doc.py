@@ -86,6 +86,8 @@ class TestScienceDoc(unittest.TestCase):
             # constants.
             "cameron-reproducibility",
             "taste-mapping",
+            # A rule built from constants declared under other sections.
+            "choked",
             # A recorded decision, not a constant: it explains a policy
             # conclusion without fixing a number the engine uses.
             "target-reachability",

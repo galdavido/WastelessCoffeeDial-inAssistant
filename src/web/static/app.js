@@ -698,6 +698,12 @@ const TASTE_LABELS = {
 /* One factual sentence about direction of travel, derived from the shots
    themselves — never invented, and silent when there is nothing to say. */
 function historyNote(shots) {
+  if (shots[0]?.choked) {
+    const at = shots[0].grind_clicks;
+    return at === null
+      ? 'Your last shot choked. Log the grind setting too and the next recipe can stay clear of it.'
+      : `Your last shot choked at ${at}, so the next recipe stays coarser than that.`;
+  }
   const measured = shots.filter((s) => s.data_quality === 'measured');
   if (!measured.length) {
     return 'No measured shots yet. Log a grind, a time and how it tasted and '
@@ -739,7 +745,8 @@ function renderHistory(shots) {
   shots.forEach((shot) => {
     const measured = shot.data_quality === 'measured';
     const row = document.createElement('div');
-    row.className = 'history-row' + (measured ? '' : ' is-unmeasured');
+    // A choked shot has no numbers but does move the next recipe.
+    row.className = 'history-row' + (measured || shot.choked ? '' : ' is-unmeasured');
     // Outside the band but tasted right reads as a good shot, not a miss.
     const liked = shot.band && shot.band !== 'in' && shot.tasted_right;
     if (shot.band) row.dataset.band = liked ? 'liked' : shot.band;
@@ -758,7 +765,7 @@ function renderHistory(shots) {
           ? `${BAND_LABELS[shot.band]}, tasted right`
           : BAND_LABELS[shot.band])}</span>`
         : '')
-      : '<span class="chip chip-guard">Not measured</span>';
+      : `<span class="chip chip-guard">${shot.choked ? 'Choked' : 'Not measured'}</span>`;
 
     row.innerHTML = `
       <div class="history-when">
@@ -776,8 +783,11 @@ function renderHistory(shots) {
         ${verdict}
         ${shot.astringent ? '<span class="chip chip-guard">Drying</span>' : ''}
         ${typeof shot.rating === 'number' ? `<span class="chip">${escapeHtml(String(shot.rating))}/5</span>` : ''}
+        <button type="button" class="history-edit" aria-label="Correct the shot of ${escapeHtml(when)}">Edit</button>
       </div>
     `;
+    // The whole row, not only its button, which is there for the keyboard.
+    row.addEventListener('click', () => openShotDialog(shot));
     rows.appendChild(row);
   });
 
@@ -799,6 +809,101 @@ async function loadHistory(beanId) {
     if (section && turn === benchTurn) section.hidden = true;   // never block the recipe on this
   }
 }
+
+/* ── Correcting a logged shot ───────────────────────────────────────────── */
+let editingShot = null;
+
+/* A row of buttons of which at most one is chosen; another tap takes it back. */
+function pickedIn(groupId) {
+  return document.querySelector(`#${groupId} .is-selected`)?.dataset.value ?? null;
+}
+
+function pickIn(groupId, value) {
+  document.querySelectorAll(`#${groupId} .taste-btn`).forEach((b) => {
+    b.classList.toggle('is-selected', b.dataset.value === String(value));
+  });
+}
+
+['shot-taste', 'shot-rating'].forEach((groupId) => {
+  on(groupId, 'click', (e) => {
+    const value = e.target.closest('.taste-btn')?.dataset.value;
+    if (value) pickIn(groupId, value === pickedIn(groupId) ? null : value);
+  });
+});
+
+function openShotDialog(shot) {
+  editingShot = shot;
+  const when = new Date(shot.created_at).toLocaleString([], {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+  $('shot-dialog-which').textContent =
+    `${when} · grind ${shot.grind_clicks ?? shot.grind_setting} · ${shot.dose_g} g in`;
+  $('shot-yield').value = shot.yield_g ?? '';
+  $('shot-time').value = shot.time_s ?? '';
+  pickIn('shot-taste', shot.taste_axis);
+  pickIn('shot-rating', shot.rating);
+  $('shot-astringent').checked = Boolean(shot.astringent);
+  $('shot-choked').checked = shot.choked;
+  $('shot-outcome').hidden = shot.choked;
+  openDialog('shot-dialog');
+}
+
+/* Change or delete the open shot, then bring the history and the recipe on
+   screen up to date: both were worked out from it. */
+async function sendShotChange(options, done) {
+  const shot = editingShot;
+  const buttons = [$('btn-shot-save'), $('btn-shot-delete')];
+  if (!shot || buttons[0].disabled) return;
+  const turn = benchTurn;
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const res = await apiFetch(`/api/shots/${shot.id}`, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(getApiErrorMessage(data, 'Could not save'));
+    if (editingShot === shot) closeDialog('shot-dialog');
+    showToast(done);
+    if (turn !== benchTurn) return;
+    loadHistory(currentBeanId);
+    await refreshRecommendation({ dose: currentScanDose() });
+  } catch (err) {
+    showError('❌ ' + (err.message || 'Could not save'));
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function saveShotChange() {
+  const typed = ['shot-yield', 'shot-time'].map((id) => $(id).value.trim());
+  const [yieldG, timeS] = typed.map(parseDecimal);
+  const choked = $('shot-choked').checked;
+  // Said here, because a mistyped number would otherwise be stored as "not
+  // measured" and quietly take the shot out of the grind maths.
+  if (!choked && [yieldG, timeS].some((n, i) => typed[i] && !(n > 0))) {
+    showToast('Check the weight and the time: only numbers above zero');
+    return;
+  }
+  const rating = pickedIn('shot-rating');
+  sendShotChange({
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      yield_g: Number.isFinite(yieldG) ? yieldG : null,
+      time_s: Number.isFinite(timeS) ? timeS : null,
+      taste_axis: pickedIn('shot-taste'),
+      astringent: $('shot-astringent').checked,
+      rating: rating === null ? null : Number(rating),
+      choked,
+    }),
+  }, 'Shot corrected');
+}
+
+on('shot-choked', 'change', (e) => { $('shot-outcome').hidden = e.target.checked; });
+on('btn-shot-save', 'click', () => saveShotChange());
+on('btn-shot-cancel', 'click', () => closeDialog('shot-dialog'));
+on('btn-shot-delete', 'click', () => {
+  if (!window.confirm('Delete this shot? The coffee stays.')) return;
+  sendShotChange({ method: 'DELETE' }, 'Shot deleted');
+});
 
 function setLoadingCopy(title, sub) {
   const t = $('loading-text');
@@ -1537,6 +1642,7 @@ const GUARDRAIL_LABELS = {
   grind_finer_than_best: 'Held near what has worked',
   grind_hardware_min: 'At the lowest number on your dial',
   grind_hardware_max: 'At the highest number on your dial',
+  grind_choked: 'Kept coarser — it choked',
   grind_snapped_to_step: 'Rounded to a real click',
   dose_basket_capacity: 'Fitted to your basket',
   dose_plausible_range: 'Dose clamped',
@@ -2668,6 +2774,7 @@ document.addEventListener('visibilitychange', () => {
 on('timer-surface', 'click', () => advanceTimer());
 on('btn-timer-skip', 'click', (e) => { e.stopPropagation(); skipToPull(); });
 on('btn-timer-reset', 'click', (e) => { e.stopPropagation(); resetTimer(); });
+on('btn-timer-choked', 'click', () => logChokedShot());
 on('sound-on', 'change', (e) => soundToggle(e.target.checked));
 on('btn-sound-teach', 'click', () => soundTeachOpen());
 on('btn-sound-record', 'click', () => soundTeachRecord());
@@ -2704,6 +2811,22 @@ on('btn-wiz-next', 'click', () => {
     brew_temp_c: parseDecimal($('wiz-temp').value),
   });
 });
+
+/* Nothing came out, so there is nothing to time, weigh or taste. */
+function logChokedShot() {
+  if (savingShot) return;
+  const grind = $('wiz-grind').value.trim().replace(',', '.');
+  const question = grind
+    ? `Log that the shot choked at grind ${grind}? The next recipe will be coarser.`
+    : 'Log that the shot choked? Without a grind setting the next recipe cannot avoid it.';
+  if (!window.confirm(question)) return;
+  saveFeedback({
+    grind,
+    dose: parseDecimal($('wiz-dose').value),
+    brew_temp_c: parseDecimal($('wiz-temp').value),
+    choked: true,
+  });
+}
 
 document.querySelectorAll('#taste-scale .taste-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -2778,6 +2901,7 @@ async function saveFeedback(worked) {
         taste_axis:     worked?.taste_axis ?? null,
         rating:         worked?.rating ?? null,
         astringent:     worked?.astringent ?? null,
+        choked:         worked?.choked ?? false,
         preinfusion_s:  prep(worked?.preinfusion_s),
         pause_s:        prep(worked?.pause_s),
         brew_temp_c:    num(worked?.brew_temp_c),
@@ -2801,7 +2925,7 @@ async function saveFeedback(worked) {
     if (saved.bean_id) currentBeanId = Number(saved.bean_id);
     currentImageName = null;
 
-    soundKeepShot(wizMarks);
+    if (!worked?.choked) soundKeepShot(wizMarks);
     closeShotWizard();
     hideToast();  // an earlier try's error is no longer true
     // That recommendation has been consumed. Clearing it here is what stops

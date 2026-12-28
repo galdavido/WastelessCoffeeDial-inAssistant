@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=72" />
+  <link rel="stylesheet" href="/static/style.css?v=73" />
 </head>
 <body>
   <div id="app">
@@ -229,6 +229,7 @@
               </svg>
               <h3 class="rec-title">Your last shots on this bag</h3>
             </div>
+            <p class="dialog-hint history-hint">Tap a shot to correct or delete it.</p>
             <div id="history-rows"></div>
             <p class="dialog-hint" id="history-note"></p>
           </section>
@@ -540,6 +541,7 @@
         <div class="timer-tools">
           <button class="btn btn-sm btn-ghost" id="btn-timer-skip" type="button">Skip to the pull</button>
           <button class="btn btn-sm btn-ghost" id="btn-timer-reset" type="button">Reset</button>
+          <button class="btn btn-sm btn-ghost" id="btn-timer-choked" type="button">It choked</button>
         </div>
         <!-- Experimental: sound.js times the pump by ear, beside the taps. -->
         <div class="sound-panel" id="sound-panel" hidden>
@@ -689,6 +691,60 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
           Delete
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Correcting a shot, from its row in the history. -->
+  <div class="dialog-overlay hidden" id="shot-dialog">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="shot-dialog-title">
+      <div class="dialog-head">
+        <h3 class="dialog-title" id="shot-dialog-title">Correct this shot</h3>
+        <p class="dialog-sub" id="shot-dialog-which"></p>
+      </div>
+      <div class="dialog-body">
+        <label class="field field-inline">
+          <input type="checkbox" id="shot-choked" />
+          <span class="field-label">It choked, nothing came out</span>
+        </label>
+        <div class="shot-outcome" id="shot-outcome">
+          <div class="field-row">
+            <label class="field"><span class="field-label">Out (g)</span>
+              <input class="input" type="text" id="shot-yield" inputmode="decimal" /></label>
+            <label class="field"><span class="field-label">Shot time (s)</span>
+              <input class="input" type="text" id="shot-time" inputmode="decimal" /></label>
+          </div>
+          <p class="dialog-hint">Leave empty what you did not measure. The grind is worked out only from shots with a weight, a time and a taste.</p>
+          <div class="field">
+            <span class="field-label">How did it taste?</span>
+            <div class="taste-scale" id="shot-taste" role="group" aria-label="Taste">
+              <button type="button" class="taste-btn" data-value="very_sour">Very sour</button>
+              <button type="button" class="taste-btn" data-value="sour">Sour</button>
+              <button type="button" class="taste-btn" data-value="balanced">Balanced</button>
+              <button type="button" class="taste-btn" data-value="bitter">Bitter</button>
+              <button type="button" class="taste-btn" data-value="very_bitter">Very bitter</button>
+            </div>
+          </div>
+          <label class="field field-inline">
+            <input type="checkbox" id="shot-astringent" />
+            <span class="field-label">Drying / mouth-puckering</span>
+          </label>
+          <div class="field">
+            <span class="field-label">Rating</span>
+            <div class="taste-scale rating-scale" id="shot-rating" role="group" aria-label="Rating">
+              <button type="button" class="taste-btn" data-value="1">1</button>
+              <button type="button" class="taste-btn" data-value="2">2</button>
+              <button type="button" class="taste-btn" data-value="3">3</button>
+              <button type="button" class="taste-btn" data-value="4">4</button>
+              <button type="button" class="taste-btn" data-value="5">5</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" id="btn-shot-save" type="button">Save</button>
+        <button class="btn btn-ghost" id="btn-shot-cancel" type="button">Cancel</button>
+        <button class="btn btn-ghost is-danger" id="btn-shot-delete" type="button">Delete shot</button>
       </div>
     </div>
   </div>
@@ -898,7 +954,7 @@
     </div>
   </div>
 
-  <script src="/static/sound.js?v=72"></script>
-  <script src="/static/app.js?v=72"></script>
+  <script src="/static/sound.js?v=73"></script>
+  <script src="/static/app.js?v=73"></script>
 </body>
 </html>

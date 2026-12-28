@@ -330,6 +330,7 @@ class BeanShotOut(_Strict):
     taste_axis: str | None
     astringent: bool | None
     rating: int | None
+    choked: bool
     data_quality: str
     tr: float | None
     band: Literal["in", "fast", "long"] | None

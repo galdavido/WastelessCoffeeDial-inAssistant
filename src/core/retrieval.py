@@ -24,12 +24,13 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from database.models import Bean, DialInLog
 
 from .brewing import ShotRecord, value_of
+from .choked import Pull
 
 # Coarse regional buckets, so a Kenyan bean is a partial match for an
 # Ethiopian one but not for a Brazilian.
@@ -180,6 +181,39 @@ def fetch_calibration_shots(
         .order_by(DialInLog.created_at.desc())
     )
     return [to_shot_record(log, bean) for log, bean in db.execute(stmt).tuples()]
+
+
+def fetch_pulls(
+    db: Session, owner: str, setup_id: int | None, bean_id: int | None
+) -> list[Pull]:
+    """This coffee's shots on this gear as "it ran" or "it choked", newest first.
+
+    An unweighed shot is no use to the grind law but did come out, so this
+    reads more than the measured rows; the invented ones stay out.
+    """
+    if setup_id is None or bean_id is None:
+        return []
+    stmt = (
+        select(DialInLog.grind_clicks, DialInLog.choked)
+        .where(
+            DialInLog.owner == owner,
+            DialInLog.setup_id == setup_id,
+            DialInLog.bean_id == bean_id,
+            DialInLog.grind_clicks.is_not(None),
+            DialInLog.data_quality.in_(("measured", "partial")),
+            or_(
+                DialInLog.choked,
+                DialInLog.time_s.is_not(None),
+                DialInLog.yield_g.is_not(None),
+            ),
+        )
+        .order_by(DialInLog.created_at.desc())
+    )
+    return [
+        Pull(float(clicks), choked=choked)
+        for clicks, choked in db.execute(stmt).tuples()
+        if clicks is not None
+    ]
 
 
 def shots_for_bean(

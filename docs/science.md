@@ -847,6 +847,30 @@ things are kept apart:
   `too_fine_step_um = 5`; then it is `useful_move_um = 10`. Settings closer than
   half a useful move count as one recipe.
 
+### 5.15 A shot that choked {#choked}
+
+When the puck lets nothing through there is no time and no weight, so the grind
+law has nothing to read. The shot still says one thing for certain: this coffee
+was ground too fine. It is stored as `choked`, never as a measurement, and it
+sets a limit for this coffee on this gear, applied after every other rule:
+
+- **Nothing measured on this coffee, or nothing coarser that ran.** How far too
+  fine it was is unknown, so the next recipe goes the largest distance the
+  engine moves on one shot, `max_move_fraction` of `|1/β|`
+  ([#channeling-detection](#channeling-detection)), rounded up to a whole useful
+  move. Choking again repeats it from there.
+- **The grind comes from a measured shot, and a coarser setting ran.** Only the
+  choked setting and finer are closed: the limit is one useful move coarser.
+- **A setting that ran is never closed.** Either limit stops at the finest one
+  that did.
+- **It ran there later.** A later shot of the coffee that came out at that
+  setting or finer opens it again. An earlier one does not: a fresher bag can
+  choke where the last one ran.
+
+An unweighed shot counts as having run. The other coffees on the grinder are not
+held back, and the fitted law never sees any of this. No study was found on how
+far a choked puck is from a flowing one, so the step is a judgement call.
+
 ---
 
 ## 6. The simulator {#simulator}

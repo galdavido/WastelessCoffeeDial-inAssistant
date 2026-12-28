@@ -30,8 +30,19 @@ from ..db_session import get_db
 from ..engine import grinder_caps
 from ..parsing import as_non_empty_text, roast_level_ordinal
 from ..retrieval import to_shot_record
-from ..shots import classify_data_quality, new_shot, resolve_log_values
-from ..web_schemas import BeanRecordInput, NewCoffeeInput, RoastDateInput
+from ..shots import (
+    classify_data_quality,
+    correct_shot,
+    new_shot,
+    remove_shot,
+    resolve_log_values,
+)
+from ..web_schemas import (
+    BeanRecordInput,
+    NewCoffeeInput,
+    RoastDateInput,
+    ShotOutcomeInput,
+)
 from .common import active_setup, server_error
 
 router = APIRouter()
@@ -219,6 +230,7 @@ def get_bean_shots(
                 "taste_axis": log.taste_axis,
                 "astringent": log.astringent,
                 "rating": log.rating,
+                "choked": log.choked,
                 "data_quality": log.data_quality,
                 "tr": round(tr, 2) if tr is not None else None,
                 "band": band,
@@ -246,6 +258,42 @@ def get_bean_shots(
         },
         "shots": shots,
     }
+
+
+def _owned_shot(db: Session, shot_id: int, owner: str) -> DialInLog:
+    log = (
+        db.query(DialInLog)
+        .filter(DialInLog.id == shot_id, DialInLog.owner == owner)
+        .first()
+    )
+    if log is None:
+        raise HTTPException(status_code=404, detail="Shot not found")
+    return log
+
+
+@router.put("/api/shots/{shot_id}", response_model=StatusOut)
+def update_shot(
+    shot_id: int,
+    body: ShotOutcomeInput,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> dict[str, str]:
+    """Correct how one shot came out: weight, time, taste, or that it choked."""
+    correct_shot(_owned_shot(db, shot_id, owner), body)
+    db.commit()
+    return {"status": "updated"}
+
+
+@router.delete("/api/shots/{shot_id}", response_model=StatusOut)
+def delete_shot(
+    shot_id: int,
+    db: Session = Depends(get_db),
+    owner: str = Depends(get_owner),
+) -> dict[str, str]:
+    """Delete one shot. The coffee stays, even without any shots left."""
+    remove_shot(db, _owned_shot(db, shot_id, owner))
+    db.commit()
+    return {"status": "deleted"}
 
 
 @router.put("/api/beans/{bean_id}/roast-date", response_model=BeanSavedOut)
@@ -322,6 +370,8 @@ def update_coffee(
             # with roast_date: an edit to the coffee alone must not wipe it.
             for field, value in values.items():
                 setattr(latest, field, value)
+            if latest.yield_g is not None or latest.time_s is not None:
+                latest.choked = False  # it did run, then
             # Graded on the merged row, not the form: the form carries neither
             # taste nor water, and grading without them demoted a balanced
             # shot to 'partial' -- out of calibration -- on any coffee edit.
