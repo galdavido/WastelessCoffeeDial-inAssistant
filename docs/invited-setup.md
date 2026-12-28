@@ -94,9 +94,10 @@ Someone who deletes their account can sign up again until they are off the list.
 
 ## Restore a backup
 
-Every night the database is dumped to `backups/invited/`; the photos are not.
-The dumps are plain SQL despite the `.sql.gz` name. **This replaces everything
-in the database:**
+Every night the database is dumped to `backups/invited/`, and the photos are
+archived to `backups/invited/photos/`, where they stay 14 days. To make both now:
+`C exec db-backup /backup.sh`. The dumps are plain SQL despite the `.sql.gz`
+name. **This replaces everything in the database:**
 
 ```sh
 C stop web
@@ -104,6 +105,13 @@ C exec -T db dropdb -U barista barista_db
 C exec -T db createdb -U barista barista_db
 C exec -T db psql -U barista -d barista_db -v ON_ERROR_STOP=1 < backups/invited/last/<file>.sql.gz
 C start web
+```
+
+The photos, once `web` runs again. Only missing ones are put back:
+
+```sh
+C exec db-backup ls /backups/photos
+C exec -T db-backup cat /backups/photos/<file>.tar | C exec -T web tar -x --skip-old-files -C /app/data/log_images
 ```
 
 Whoever deleted their account after that dump has it back. Delete it again for

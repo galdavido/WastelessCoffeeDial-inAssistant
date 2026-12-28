@@ -143,7 +143,8 @@ PostgreSQL 16, schema managed by Alembic in `migrations/`. The app runs
 Migrations are hand-written — do not autogenerate them.
 
 Each stack's `db-backup` service writes a nightly dump: prod to `backups/db/`,
-dev to `backups/dev-db/`, invited friends to `backups/invited/` (`backups/` is git-ignored). Despite the `.sql.gz`
+dev to `backups/dev-db/`, invited friends to `backups/invited/`, with their photos
+(`backups/` is git-ignored). Despite the `.sql.gz`
 name they are plain SQL, so restore with a straight redirect into `psql`, not
 through `gunzip`:
 

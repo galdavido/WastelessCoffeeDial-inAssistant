@@ -84,8 +84,8 @@ services:
     stop_grace_period: 30s
     logging: *logging
 
-  # Nightly dump of the database, not of the photos. Restoring one is in
-  # docs/invited-setup.md.
+  # Nightly dump of the database, then an archive of the photos. Restoring them
+  # is in docs/invited-setup.md.
   db-backup:
     image: prodrigestivill/postgres-backup-local:16
     restart: unless-stopped
@@ -102,6 +102,8 @@ services:
       HEALTHCHECK_PORT: "8080"
     volumes:
       - ./backups/invited:/backups
+      - log_images:/photos:ro
+      - ./scripts/backup-hooks/10-photos:/hooks/10-photos:ro
     depends_on:
       db:
         condition: service_healthy
