@@ -21,7 +21,7 @@
 
   <!-- ?v= must match the sw.js CACHE version. A changed URL cannot be served
        from a stale cache entry, so CSS and JS can never fall out of sync. -->
-  <link rel="stylesheet" href="/static/style.css?v=71" />
+  <link rel="stylesheet" href="/static/style.css?v=72" />
 </head>
 <body>
   <div id="app">
@@ -534,7 +534,7 @@
             <span class="timer-aim" id="timer-aim"></span>
           </span>
           <span class="timer-stop" id="timer-stop" hidden></span>
-          <span class="timer-prompt" id="timer-prompt">Tap anywhere to start</span>
+          <span class="timer-prompt" id="timer-prompt">Tap to start</span>
         </button>
         <div class="timer-marks" id="timer-marks"></div>
         <div class="timer-tools">
@@ -561,6 +561,7 @@
           <span class="field-label" id="wiz-yield-label">Out (g)</span>
           <input class="input" type="text" id="wiz-yield" inputmode="decimal" placeholder="36" />
         </label>
+        <p class="dialog-hint">What the scale showed. Did not weigh it? Leave it empty: the shot is still kept, but the grind is not worked out from it.</p>
         <label class="field">
           <span class="field-label">Shot time (s)</span>
           <input class="input" type="text" id="wiz-time" inputmode="decimal" placeholder="28" />
@@ -897,7 +898,7 @@
     </div>
   </div>
 
-  <script src="/static/sound.js?v=71"></script>
-  <script src="/static/app.js?v=71"></script>
+  <script src="/static/sound.js?v=72"></script>
+  <script src="/static/app.js?v=72"></script>
 </body>
 </html>
