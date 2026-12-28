@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from database.models import Bean, BrewSetup, DialInLog, Recommendation
 
@@ -194,9 +194,11 @@ def _saved_already(
 
     The app uses each recipe for one shot, so the same outcome on the same
     recipe is the same shot sent again. Without a recipe, nothing says so.
+    The lock makes a second copy wait until the first one is stored.
     """
     if recommendation_id is None:
         return None
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(owner))))
     query = db.query(DialInLog).filter(
         DialInLog.owner == owner, DialInLog.recommendation_id == recommendation_id
     )
@@ -208,8 +210,8 @@ def _saved_already(
 
 def save_shot(
     db: Any, owner: str, setup: BrewSetup, body: FeedbackRequest
-) -> DialInLog:
-    """Record a shot from the wizard, and return the stored row.
+) -> tuple[DialInLog, bool]:
+    """Record a shot from the wizard. Returns its row, and whether it is new.
 
     One transaction: a first shot on a new bag creates the coffee and the shot
     together, or neither.
@@ -236,7 +238,7 @@ def save_shot(
         rating=body.rating,
     )
     if saved is not None:
-        return saved
+        return saved, False
 
     bean = _bean_for_shot(db, owner, body.coffee_data)
     image_name = os.path.basename(
@@ -281,4 +283,4 @@ def save_shot(
     )
     db.add(log)
     db.commit()
-    return log
+    return log, True

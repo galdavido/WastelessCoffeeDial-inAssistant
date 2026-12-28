@@ -31,6 +31,7 @@ from ..api_schemas import (
 from ..auth import get_owner
 from ..beans import (
     bean_coffee_data,
+    is_unnamed,
     match_bean,
     starting_dose_for_roast,
     transient_bean,
@@ -171,7 +172,7 @@ def analyze_image(
             status_code=422,
             detail=f"The bag could not be read this time. Try again, {_BY_HAND}",
         ) from exc
-    if not (coffee_data.get("name") or coffee_data.get("roaster")):
+    if is_unnamed(coffee_data.get("name")) and is_unnamed(coffee_data.get("roaster")):
         raise HTTPException(
             status_code=422,
             detail="No coffee name was found on that photo. Try again with the "
@@ -380,11 +381,12 @@ def save_feedback(
             logger.warning("no facts for the AI comparison", exc_info=True)
 
     try:
-        log = save_shot(db, owner, setup, body)
+        log, is_new = save_shot(db, owner, setup, body)
     except Exception as exc:
         db.rollback()
         raise server_error(exc, "save feedback") from exc
-    if facts is not None and log.ai_recommendation_id is None:
+    # For a shot sent again, the facts already hold how it came out.
+    if is_new and facts is not None and log.ai_recommendation_id is None:
         background.add_task(record_unseen_suggestion, owner, setup.id, log.id, facts)
     return {"status": "saved", "bean_id": log.bean_id}
 

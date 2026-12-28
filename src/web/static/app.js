@@ -431,7 +431,8 @@ async function apiFetch(path, options) {
   // signed in as somebody else since.
   const sent = accountOwner
     ? { ...options, headers: { 'X-WCDA-Account': accountOwner, ...options?.headers } }
-    : options;
+    : { ...options };
+  if (options?.giveUpAfterMs) sent.signal = AbortSignal.timeout?.(options.giveUpAfterMs);
   // Without its query, which can hold what somebody typed.
   const what = `${options?.method ?? 'GET'} ${path.split('?')[0]}`;
   const started = Date.now();
@@ -599,21 +600,24 @@ function showTab(id, { push = true } = {}) {
   if (push && history.state?.tab !== id) history.pushState({ tab: id }, '');
 }
 
-/* Back closes what is on top first; it must not change the page under a dialog,
-   or leave a shot that is being timed. */
-function backFromLayer() {
-  const dialog = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
-  if (dialog) dismissDialog(dialog.id);
-  else if ($('shot-wizard').classList.contains('hidden')) return false;
-  else if (wizStep > 1) showWizStep(wizStep - 1);
-  else closeShotWizard();
-  return true;
-}
+const wizardOpen = () => !$('shot-wizard').classList.contains('hidden');
+const historyHere = () => ({ tab: currentTab, wiz: wizardOpen() ? wizStep : 0 });
 
+/* Back closes what is on top first; it must not change the page under a dialog,
+   or leave a shot that is being timed. Each wizard step has its own entry,
+   added by the tap that opened it: browsers step over an entry that was put
+   back without a tap, and a second back would then leave the app. */
 window.addEventListener('popstate', (e) => {
-  if (signInWait || backFromLayer()) {
-    history.pushState({ tab: currentTab }, '');
+  const dialog = [...document.querySelectorAll('.dialog-overlay:not(.hidden)')].at(-1);
+  if (signInWait || dialog) {
+    if (!signInWait) dismissDialog(dialog.id);
+    history.pushState(historyHere(), '');
     return;
+  }
+  if (wizardOpen()) {
+    if (savingShot) return;
+    if (e.state?.wiz) { showWizStep(e.state.wiz); return; }
+    closeShotWizard();
   }
   showTab(e.state?.tab || 'tab-home', { push: false });
 });
@@ -840,7 +844,11 @@ async function smallerPhoto(file) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(photo.width * scale);
     canvas.height = Math.round(photo.height * scale);
-    canvas.getContext('2d').drawImage(photo, 0, 0, canvas.width, canvas.height);
+    const page = canvas.getContext('2d');
+    // A JPEG has no transparency, and black would swallow the text.
+    page.fillStyle = '#fff';
+    page.fillRect(0, 0, canvas.width, canvas.height);
+    page.drawImage(photo, 0, 0, canvas.width, canvas.height);
     photo.close();
     const smaller = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.88); });
     return smaller && smaller.size < file.size ? smaller : file;
@@ -1527,8 +1535,8 @@ const GUARDRAIL_LABELS = {
   grind_channeling_floor: 'Held back from finer — channeling',
   grind_channeling_warning: 'Possible channeling — watch it',
   grind_finer_than_best: 'Held near what has worked',
-  grind_hardware_min: 'At your grinder’s finest',
-  grind_hardware_max: 'At your grinder’s coarsest',
+  grind_hardware_min: 'At the lowest number on your dial',
+  grind_hardware_max: 'At the highest number on your dial',
   grind_snapped_to_step: 'Rounded to a real click',
   dose_basket_capacity: 'Fitted to your basket',
   dose_plausible_range: 'Dose clamped',
@@ -2615,6 +2623,7 @@ function openShotWizard() {
   $('shot-wizard').classList.remove('hidden');
   noteEvent('screen', 'shot-wizard');
   showWizStep(1);
+  history.pushState(historyHere(), '');
   document.body.classList.add('modal-open');
   acquireWakeLock();
 }
@@ -2625,6 +2634,8 @@ function closeShotWizard() {
   $('shot-wizard')?.classList.add('hidden');
   syncModalScrollLock();
   releaseWakeLock();
+  // Its steps are not places to go back to any more.
+  if (history.state?.wiz) history.go(-history.state.wiz);
 }
 
 /* Keep the screen on while the shot wizard is open: the phone dims around
@@ -2663,11 +2674,19 @@ on('btn-sound-compare', 'click', () => soundCompareOpen());
 on('btn-sound-copy', 'click', () => soundCopy());
 on('btn-sound-clear', 'click', () => soundClear());
 on('btn-sound-compare-close', 'click', () => closeDialog('sound-compare-dialog'));
-on('btn-wizard-exit', 'click', () => closeShotWizard());
-on('btn-wiz-back', 'click', () => showWizStep(Math.max(1, wizStep - 1)));
+on('btn-wizard-exit', 'click', () => { if (!savingShot) closeShotWizard(); });
+on('btn-wiz-back', 'click', () => {
+  if (savingShot) return;
+  if (history.state?.wiz > 1) history.back();
+  else showWizStep(Math.max(1, wizStep - 1));
+});
 
 on('btn-wiz-next', 'click', () => {
-  if (wizStep < 3) { showWizStep(wizStep + 1); return; }
+  if (wizStep < 3) {
+    showWizStep(wizStep + 1);
+    history.pushState(historyHere(), '');
+    return;
+  }
   const timed = wizTimedShot();
   const typedTime = parseDecimal($('wiz-time').value);
   saveFeedback({
@@ -2706,6 +2725,11 @@ document.querySelectorAll('#rating-scale .taste-btn').forEach((btn) => {
 
 on('btn-worked', 'click', () => openShotWizard());
 
+/* The wizard cannot be left while its shot is being saved: the answer would
+   land on whichever coffee was opened meanwhile. That is why the save gives up
+   by itself. Sending it again is safe, the server stores a shot once. */
+let savingShot = false;
+const SAVE_GIVES_UP_MS = 30000;
 
 async function saveFeedback(worked) {
   if (!currentCoffeeData && !currentBeanId) {
@@ -2719,6 +2743,11 @@ async function saveFeedback(worked) {
   const next = $('btn-wiz-next');
   const nextLabel = next ? next.textContent : '';
   if (next) { next.disabled = true; next.textContent = 'Saving…'; }
+  savingShot = true;
+  const letGo = () => {
+    savingShot = false;
+    if (next) { next.disabled = false; next.textContent = nextLabel; }
+  };
 
   const actualGrind = worked && worked.grind ? worked.grind : null;
   const doseUsed = worked && worked.dose > 0
@@ -2734,7 +2763,10 @@ async function saveFeedback(worked) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        coffee_data:    currentCoffeeData,
+        // By id once it has one: a coffee without a readable name has nothing
+        // else to be known by.
+        coffee_data:    currentBeanId
+          ? { ...currentCoffeeData, bean_id: currentBeanId } : currentCoffeeData,
         actual_grind:   actualGrind,
         dose_g:         doseUsed,
         // Anything left blank is sent as null and stored as unmeasured.
@@ -2751,6 +2783,7 @@ async function saveFeedback(worked) {
         ai_recommendation_id: aiSuggestion?.recommendation_id ?? null,
         image_name:     currentImageName,
       }),
+      giveUpAfterMs: SAVE_GIVES_UP_MS,
     });
     if (!res.ok) {
       // getApiErrorMessage, not `d.detail`: a 422 sends detail as an array of
@@ -2762,6 +2795,7 @@ async function saveFeedback(worked) {
     // A bag's first shot creates the coffee; from here on it is addressed by
     // id, which is what lets its history show straight away.
     const saved = await res.json().catch(() => ({}));
+    letGo();  // before the refresh below: the next shot may start meanwhile
     if (saved.bean_id) currentBeanId = Number(saved.bean_id);
     currentImageName = null;
 
@@ -2786,9 +2820,8 @@ async function saveFeedback(worked) {
         : 'Every measured shot sharpens the next recommendation.';
     }
   } catch (err) {
+    if (savingShot) letGo();
     showError('❌ ' + (err.message || 'Could not save'));
-  } finally {
-    if (next) { next.disabled = false; next.textContent = nextLabel; }
   }
 }
 

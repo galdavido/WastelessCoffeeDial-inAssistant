@@ -227,7 +227,8 @@ The commands are in README's "Tests and checks".
   keep using each recipe for one shot only.
 - **`benchTurn` in `app.js` goes up when another coffee is opened.** Anything that
   awaits and then writes to the bench compares it first, or a slow scan lands
-  under somebody's running shot.
+  under somebody's running shot. Saving a shot holds the wizard open instead
+  (`savingShot`).
 - **In `app.js`, call the API through `apiFetch`, not `fetch`**: it is what
   asks to sign in again when a session has ended, then repeats the request. A
   test enforces it.
