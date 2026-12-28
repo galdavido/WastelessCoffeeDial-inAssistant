@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs inside db-backup, which calls every hook with the step it is at. After
+# the database, so that every photo the dump knows is in the archive.
+# No dot in this file's name, and executable: run-parts skips it otherwise.
+[ "$1" = post-backup ] || exit 0
+set -eu
+umask 077
+
+folder="$BACKUP_DIR/photos"
+file="$folder/photos-$(date +%Y%m%d-%H%M%S).tar"
+mkdir -p "$folder"
+
+# 1 is only "something changed meanwhile": a photo came or went.
+tar -C "${PHOTOS_DIR:-/photos}" -cf "$file.part" . || [ $? -eq 1 ]
+mv "$file.part" "$file"
+find "$folder" -name 'photos-*' -mtime "+$BACKUP_KEEP_DAYS" -delete
+echo "Photo backup created successfully"
