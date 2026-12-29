@@ -186,7 +186,8 @@ with the repo mounted, after `pip install -e '.[dev]'`.
 
 Most tests are pure and need nothing. `tests/test_api_flows.py` drives the
 HTTP API against a real Postgres (Gemini stubbed): it skips locally when no
-database is reachable, and fails in CI instead. CI
+database is reachable, and fails in CI instead. The tests of the frontend's
+JavaScript need `node`, on the same terms. CI
 (`.github/workflows/ci.yml`) runs all of it on pushes to `main` and on pull
 requests: lint, format, mypy, pyright, migrations, tests and a Docker build.
 
@@ -217,7 +218,7 @@ src/
 migrations/    Alembic
 tests/         pytest; _sim.py is the physics simulator the engine tests use,
                _fixtures.py the shared K6 grinder and 18 g machine, _db.py
-               the real-Postgres support
+               the real-Postgres support, _js.py runs app.js functions in node
 docs/          science.md (every constant's source), tailscale-setup.md,
                openapi.json (the generated API contract)
 ```
