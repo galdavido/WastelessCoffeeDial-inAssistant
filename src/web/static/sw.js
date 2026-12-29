@@ -3,7 +3,7 @@
 // CSS and JS are NOT precached by bare path: they are versioned URLs, and
 // precaching the unversioned path is what previously let a stale app.js pair
 // up with a fresh style.css. They are cached on first fetch instead.
-const CACHE = 'wcda-v73';
+const CACHE = 'wcda-v74';
 const PRECACHE = [
   '/',
   '/static/manifest.json',

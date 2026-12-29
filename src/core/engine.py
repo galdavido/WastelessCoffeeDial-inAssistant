@@ -62,7 +62,7 @@ from .calibration import (
     theil_sen_pairs,
 )
 from .choked import keep_off_choked
-from .next_step import corrected_recipe
+from .next_step import corrected_recipe, proven_time
 from .retrieval import (
     BeanFeatures,
     borrow_bean_offset,
@@ -101,6 +101,8 @@ class EngineResult:
     # The coffee in the basket's roast, so a view can put the recipe's dose
     # on the same bed-depth scale as the shots.
     roast_level_ord: int | None = None
+    # The time that already tasted right on this coffee, shown beside the band.
+    proven_time_s: float | None = None
 
 
 def grinder_caps(grinder: Equipment | None) -> GrinderCaps:
@@ -318,6 +320,7 @@ def recommend(
         prep_experiment=experiment is not None,
         suggestion=suggestion,
         roast_level_ord=roast_ord,
+        proven_time_s=proven_time(recipe, bean_history, caps, history),
     )
 
 
@@ -473,6 +476,9 @@ def serialize_result(result: EngineResult) -> dict[str, Any]:
             "brew_temp_c": recipe.brew_temp_c,
             "target_time_lo_s": recipe.target_time_lo_s,
             "target_time_s": recipe.target_time_s,
+            "band_time_lo_s": result.target.time_lo,
+            "band_time_hi_s": result.target.time_hi,
+            "proven_time_s": result.proven_time_s,
             "preinfusion_s": recipe.preinfusion_s,
             "pause_s": recipe.pause_s,
             "prep_is_usual": recipe.prep_is_usual,

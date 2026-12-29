@@ -1147,6 +1147,11 @@ select.input { background-image: none; }
 }
 /* What the phase aims for, just outside the sweep. */
 .timer-ring-target { stroke: var(--rec); stroke-width: 5; }
+/* The time that already tasted right: a tick across the band and the sweep. */
+.timer-ring-proven {
+  fill: none; stroke: var(--crema); stroke-width: 20;
+  stroke-dasharray: .6 59.4;
+}
 .timer-ring-label { fill: var(--rec); font-size: 12px; font-weight: 700; }
 .timer-surface[data-stage="idle"] .timer-ring-arc { opacity: 0; }
 .timer-surface[data-band="in"] .timer-ring-arc { stroke: var(--success); }
@@ -1160,7 +1165,9 @@ select.input { background-image: none; }
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
 }
-.timer-clock, .timer-phase, .timer-aim { position: relative; }
+.timer-proven { font-size: 13px; color: var(--crema); }
+.timer-proven:empty { display: none; }
+.timer-clock, .timer-phase, .timer-aim, .timer-proven { position: relative; }
 .timer-surface[data-band="in"] .timer-clock { color: var(--rec); }
 .timer-surface[data-band="past"] .timer-clock,
 .timer-surface[data-band="past"] .timer-aim { color: var(--warn); }
