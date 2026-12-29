@@ -82,8 +82,9 @@ class TestAdminTokenGate(unittest.TestCase):
         self.client = TestClient(admin_app)
 
     def test_stats_refuses_a_missing_or_wrong_token(self) -> None:
-        for token in (None, "", "not-it", "s3cret "):
-            headers = {} if token is None else {"X-Admin-Token": token}
+        # The accented one is sent the way a browser does, one byte a letter.
+        for token in (None, b"", b"not-it", b"s3cret ", "jelszó".encode("latin-1")):
+            headers = {} if token is None else {b"X-Admin-Token": token}
             response = self.client.get("/api/admin/stats", headers=headers)
             self.assertEqual(response.status_code, 401, repr(token))
 

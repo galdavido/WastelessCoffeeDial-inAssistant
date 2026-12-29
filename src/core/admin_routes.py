@@ -32,7 +32,9 @@ def _require_token(x_admin_token: str | None = Header(default=None)) -> None:
     expected = admin_token()
     if expected is None:  # pragma: no cover - guarded by admin_enabled()
         raise HTTPException(status_code=404, detail="Not found")
-    if x_admin_token is None or not hmac.compare_digest(x_admin_token, expected):
+    # As bytes: compare_digest raises on text with an accent in it.
+    given = (x_admin_token or "").encode()
+    if not hmac.compare_digest(given, expected.encode()):
         raise HTTPException(status_code=401, detail="Bad or missing admin token.")
 
 
