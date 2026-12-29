@@ -115,9 +115,12 @@ class TestANewDatabase(MigrationTestCase):
         with session() as db:
             rows = db.query(Equipment).order_by(Equipment.type).all()
         self.assertEqual([r.type for r in rows], ["espresso_machine", "grinder"])
-        # Shared, so read-only for everyone; and the engine can place its dial.
+        # Shared, so nobody can edit them: a blank would stay blank.
         self.assertEqual([r.owner for r in rows], [None, None])
-        self.assertIsNotNone(rows[1].grind_um_per_click)
+        k6 = rows[1]
+        self.assertEqual((k6.grind_min_clicks, k6.grind_step_clicks), (0, 1))
+        self.assertEqual(k6.grind_um_per_click, 16)
+        self.assertEqual(k6.finer_direction, "lower_is_finer")
 
     def test_the_migrations_build_what_the_models_describe(self) -> None:
         """Both are written by hand, and a difference only shows at runtime."""

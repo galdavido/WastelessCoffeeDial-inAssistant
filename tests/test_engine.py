@@ -91,7 +91,9 @@ def _shot(clicks: float, time_s: float, bean_id: int = 1) -> ShotRecord:
     )
 
 
-def _recommend(history: list[ShotRecord], bean_id: int) -> EngineResult:
+def _recommend(
+    history: list[ShotRecord], bean_id: int, roasted: date | None = None
+) -> EngineResult:
     """The whole pass, with the shots handed over instead of read (newest first)."""
     setup = BrewSetup(id=1, owner="me", name="Home")
     setup.grinder = Equipment(
@@ -105,7 +107,7 @@ def _recommend(history: list[ShotRecord], bean_id: int) -> EngineResult:
         finer_direction="lower_is_finer",
     )
     setup.machine = Equipment(type="espresso_machine", brand="A", model="B")
-    bean = Bean(id=bean_id, owner="me", name="X", roast_level_ord=3)
+    bean = Bean(id=bean_id, owner="me", name="X", roast_level_ord=3, roast_date=roasted)
     with (
         patch("core.engine.fetch_calibration_shots", return_value=history),
         patch("core.engine.fetch_pulls", return_value=[]),
@@ -161,6 +163,13 @@ class TestWhenTheGrindHasNothingLeftToGive(unittest.TestCase):
         self.assertEqual(result.bean_history, ())
         self.assertEqual(result.recipe.grind_clicks, 30.0)
         self.assertIn("grind_channeling_floor", result.recipe.guardrails_hit)
+
+
+class TestFreshCoffeeAfterTheFirstShot(unittest.TestCase):
+    def test_the_warning_counts_from_the_roast_date(self) -> None:
+        roasted = date.today() - timedelta(days=3)
+        notes = _recommend([_shot(28.0, 27.0)], bean_id=1, roasted=roasted).recipe.notes
+        self.assertIn(fresh_note(3), notes)
 
 
 class TestASecondReadingOfThePuck(unittest.TestCase):

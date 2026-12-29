@@ -16,8 +16,14 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, date, datetime, timedelta
 
-from core.beans import latest_photo_log, starting_dose_for_roast, transient_bean
+from core.beans import (
+    latest_photo_log,
+    match_bean,
+    starting_dose_for_roast,
+    transient_bean,
+)
 from core.parsing import roast_level_ordinal
+from database.models import Bean
 
 
 class _FakeLog:
@@ -48,6 +54,60 @@ class TestLatestPhotoLog(unittest.TestCase):
         newer = _FakeLog(_T0 + timedelta(days=3), "new.jpg")
         between = _FakeLog(_T0 + timedelta(days=1), None)
         self.assertIs(latest_photo_log([older, between, newer]), newer)
+
+
+class _Library:
+    """Stands in for a Session: every query sees these coffees, unfiltered."""
+
+    def __init__(self, *beans: Bean) -> None:
+        self.beans = list(beans)
+
+    def query(self, *_: object) -> _Library:
+        return self
+
+    def filter(self, *_: object) -> _Library:
+        return self
+
+    def first(self) -> None:
+        return None  # no coffee is spelled exactly as asked
+
+    def all(self) -> list[Bean]:
+        return self.beans
+
+
+def _bean(name: str, roaster: str = "Casino Mocca", **fields: str) -> Bean:
+    known = {"origin": "Ethiopia", "process": "Washed", **fields}
+    return Bean(owner="me", name=name, roaster=roaster, **known)
+
+
+class TestWhichCoffeeABagIs(unittest.TestCase):
+    """A scan never reads a bag the same way twice; a history must not split."""
+
+    def _match(self, scanned: dict[str, str], *library: Bean) -> Bean | None:
+        fields = {"name": "Kochere", "roaster": "Casino Mocca", **scanned}
+        return match_bean(_Library(*library), "me", fields)
+
+    def test_another_spelling_is_the_same_coffee(self) -> None:
+        stored = _bean("Kochere Washed")
+        for name in ("KOCHERE  WASHED", "Kochéré washed", "Kocher Washed"):
+            self.assertIs(self._match({"name": name}, stored), stored, name)
+        self.assertIsNone(self._match({"name": "Yirgacheffe"}, stored))
+
+    def test_the_same_name_from_another_roaster_is_not(self) -> None:
+        stored = _bean("Kochere", roaster="Racer Beans")
+        self.assertIsNone(self._match({}, stored))
+        # Unless the bag's roaster could not be read.
+        self.assertIs(self._match({"roaster": "Unknown"}, stored), stored)
+
+    def test_process_and_origin_tell_two_of_one_name_apart(self) -> None:
+        washed = _bean("Kochere", process="Washed")
+        natural = _bean("Kochere", process="Natural")
+        for library in ((washed, natural), (natural, washed)):
+            self.assertIs(self._match({"process": "natural"}, *library), natural)
+        kenya, peru = _bean("Reserve", origin="Kenya"), _bean("Reserve", origin="Peru")
+        for library in ((kenya, peru), (peru, kenya)):
+            scanned = {"name": "Reserve", "origin": "Peru"}
+            self.assertIs(self._match(scanned, *library), peru)
 
 
 class TestTransientBean(unittest.TestCase):

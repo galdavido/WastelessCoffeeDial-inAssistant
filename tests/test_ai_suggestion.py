@@ -118,9 +118,11 @@ class TestTheRoute(FlowTestCase):
 
     def test_it_is_absent_unless_switched_on(self) -> None:
         self.make_setup()
+        # A coffee of their own: otherwise it is a 404 for another reason.
+        bean_id = self._coffee("Mine", "Light", "20")
         with patch.dict(os.environ, {"WCDA_AI_SUGGESTION": ""}):
             self.assertFalse(self.ok(self.api.get("/api/version"))["ai_suggestion"])
-            response = self.api.post("/api/ai-suggestion", json={"bean_id": 1})
+            response = self.api.post("/api/ai-suggestion", json={"bean_id": bean_id})
         self.assertEqual(response.status_code, 404)
         self.assertTrue(self.ok(self.api.get("/api/version"))["ai_suggestion"])
 

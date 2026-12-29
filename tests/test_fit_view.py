@@ -14,6 +14,7 @@ was already dropping every cross-bean pair for an unrelated reason.
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from ai.rationale import Rationale
 from core.api_schemas import FitOut
@@ -132,6 +133,20 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             self.assertEqual(a["bean_id"], b["bean_id"])
             self.assertEqual(a["bean_id"], pair["bean_id"])
 
+    def test_a_new_coffee_is_drawn_with_the_setups_floor(self) -> None:
+        """The one it is held to while it has no shots of its own."""
+        channeling = [
+            _shot(RWANDA, clicks, time_s, 94.0)
+            for clicks, time_s in ((26.0, 20.0), (28.0, 22.0), (30.0, 26.0))
+        ]
+        result = replace(
+            _result(99),
+            calibration=fit_setup(channeling, K6, beta_prior(K6), bean_id=99),
+            history=tuple(channeling),
+            bean_history=(),
+        )
+        self.assertEqual(serialize_fit(result, NAMES, 99)["floor"]["clicks"], 30.0)
+
     def test_the_rejected_cross_bean_pairs_are_reported(self) -> None:
         """Otherwise the exclusion is invisible.
 
@@ -222,6 +237,24 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             self.assertEqual(payload["warning"]["clicks"], expected.clicks)
         else:
             self.assertIsNone(payload["warning"]["clicks"])
+
+
+class TestWhyAShotWasLeftOut(unittest.TestCase):
+    def _reasons(self, *history: ShotRecord) -> list[str | None]:
+        result = replace(_result(), history=(*HISTORY, *history))
+        shots = serialize_fit(result, NAMES, RWANDA)["shots"]
+        return [s["excluded_reason"] for s in shots[len(HISTORY) :]]
+
+    def test_the_reason_given_is_the_shots_own(self) -> None:
+        third = 9  # a coffee the setup has not seen
+        hot, cold = _shot(third, 30.0, 30.0, 96.0), _shot(third, 33.0, 26.0, 88.0)
+        no_time = replace(hot, time_s=None)
+        self.assertEqual(
+            self._reasons(no_time), ["no grind setting or no time recorded"]
+        )
+        for reason in self._reasons(hot, cold):
+            assert reason is not None
+            self.assertIn("not comparable", reason)
 
 
 class TestItStaysHonestWithNothingToShow(unittest.TestCase):

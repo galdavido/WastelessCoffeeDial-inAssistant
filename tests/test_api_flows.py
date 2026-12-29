@@ -18,7 +18,7 @@ from contextlib import ExitStack
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -575,6 +575,23 @@ class TestLibrary(FlowTestCase):
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
         self.assertEqual(self.ok(self.api.get("/api/logs"))["entries"], [])
 
+    def test_a_coffee_that_lost_its_only_shot_gets_one_from_the_form(self) -> None:
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        coffee = self.only_coffee()
+        path = f"/api/beans/{coffee['bean_id']}/shots"
+        shot = self.ok(self.api.get(path))["shots"][0]
+        self.ok(self.api.delete(f"/api/shots/{shot['id']}"))
+        self.assertEqual(self.only_coffee()["logs_count"], 0)
+
+        record = {
+            field: coffee[field]
+            for field in ("roaster", "origin", "process", "roast_level")
+        }
+        record |= {"name": coffee["bean_name"], "log": {"grind_setting": "23"}}
+        self.ok(self.api.put(f"/api/logs/{coffee['bean_id']}", json=record))
+        self.assertEqual(self.only_coffee()["latest_log"]["grind_setting"], "23")
+
     def test_the_roast_date_can_be_corrected_by_hand(self) -> None:
         """A scan that misread the year is fixed from the edit form."""
         self.make_setup()
@@ -900,20 +917,6 @@ class TestGear(FlowTestCase):
         self.assertIn("someone else", refused.json()["detail"].lower())
         self.assertEqual(len(self._pairs(friend.owner)), 1)
 
-    def test_a_fresh_database_knows_what_a_k6_can_do(self) -> None:
-        """Nobody can edit the shared entry, so a blank would stay blank."""
-        from core import db_bootstrap
-
-        session = MagicMock()
-        session.query.return_value.first.return_value = None
-        with patch.object(db_bootstrap, "SessionLocal", return_value=session):
-            db_bootstrap.seed_baseline_equipment()
-        rows = {row.model: row for row in session.add_all.call_args.args[0]}
-        k6 = rows["K6"]
-        self.assertEqual((k6.grind_min_clicks, k6.grind_step_clicks), (0, 1))
-        self.assertEqual(k6.grind_um_per_click, 16)
-        self.assertEqual(k6.finer_direction, "lower_is_finer")
-
 
 class TestEquipmentOwnership(FlowTestCase):
     """Anyone may pick any entry; only whoever added it may change it."""
@@ -944,6 +947,8 @@ class TestEquipmentOwnership(FlowTestCase):
         edited = self.ok(self._edit(self.api, item))["equipment"]
         self.assertEqual(edited["grind_um_per_click"], 20.0)
         self.ok(self.api.delete(f"/api/equipment/library/{item['id']}"))
+        left = self.ok(self.api.get("/api/equipment/library"))["grinders"]
+        self.assertNotIn(item["id"], [g["id"] for g in left])
 
     def test_nobody_else_can_change_it(self) -> None:
         """Regression: any friend could rewrite a grinder another one relied on."""
