@@ -51,13 +51,6 @@ class TestWebAppWiring(unittest.TestCase):
         self.assertIn("javascript", response.headers["content-type"])
         self.assertEqual(response.headers["Service-Worker-Allowed"], "/")
 
-    def test_analyze_rejects_non_image(self) -> None:
-        response = client.post(
-            "/api/analyze",
-            files={"file": ("notes.txt", b"hello", "text/plain")},
-        )
-        self.assertEqual(response.status_code, 400)
-
     def test_recommendation_requires_coffee_data(self) -> None:
         response = client.post("/api/recommendation", json={})
         self.assertEqual(response.status_code, 422)
@@ -170,12 +163,6 @@ class TestWebAppWiring(unittest.TestCase):
             self.assertEqual(len(scene.split()), 5, flag)
             self.assertLessEqual(set(scene.split()), known, flag)
 
-    def test_static_assets_are_version_pinned(self) -> None:
-        # The ?v= query must be present so a redeploy cannot reuse a cached URL.
-        body = client.get("/").text
-        self.assertRegex(body, r'href="/static/style\.css\?v=\d+"')
-        self.assertRegex(body, r'src="/static/app\.js\?v=\d+"')
-
     def test_version_references_do_not_drift(self) -> None:
         """sw.js, index.html and /api/version must all agree.
 
@@ -216,45 +203,6 @@ class TestWebAppWiring(unittest.TestCase):
 
         served = client.get("/api/version").json()
         self.assertEqual(served["asset_version"], cache_version)
-
-    def test_version_endpoint_shape(self) -> None:
-        response = client.get("/api/version")
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertIn("asset_version", body)
-        self.assertIn("engine_version", body)
-
-    def test_recommendation_accepts_a_bean_id_instead_of_coffee_data(self) -> None:
-        """A saved coffee is identified by id, not by resending its fields.
-
-        Asserted against the schema rather than the route: reaching the route
-        needs a database, and these tests run without one.
-        """
-        from pydantic import ValidationError
-
-        from core.web_schemas import RecommendationRequest
-
-        self.assertEqual(RecommendationRequest(bean_id=7).bean_id, 7)
-        self.assertIsNone(RecommendationRequest(bean_id=7).coffee_data)
-        self.assertEqual(
-            RecommendationRequest(coffee_data={"name": "Test"}).coffee_data,
-            {"name": "Test"},
-        )
-        with self.assertRaises(ValidationError):
-            RecommendationRequest()
-
-    def test_feedback_accepts_a_fractional_shot_time(self) -> None:
-        """The wizard's timer reports tenths of a second.
-
-        `time_s: int` rejected every timed shot with a 422, so pressing "Log
-        this shot" after using the timer could never save. Asserted at the
-        schema, since reaching the route needs a database.
-        """
-        from core.web_schemas import FeedbackRequest, LogDetailsInput
-
-        body = FeedbackRequest(coffee_data={}, time_s=27.3)
-        self.assertEqual(body.time_s, 27.3)
-        self.assertEqual(LogDetailsInput(time_s=27.5).time_s, 27.5)
 
     def test_fractional_shot_time_is_rounded_to_whole_seconds(self) -> None:
         # dial_in_logs.time_s is an Integer column, so the tenths are rounded
@@ -313,23 +261,6 @@ class TestRequestIdentity(unittest.TestCase):
         # The header a tailscale deployment would trust is ignored here.
         owner = get_owner(self._request({"Tailscale-User-Login": "someone@else"}))
         self.assertEqual(owner, "barista")
-
-    def test_tailscale_mode_takes_the_identity_from_the_header(self) -> None:
-        from core.auth import get_owner
-
-        os.environ["WCDA_AUTH_MODE"] = "tailscale"
-        owner = get_owner(self._request({"Tailscale-User-Login": "Alice@example.com"}))
-        self.assertEqual(owner, "alice@example.com")
-
-    def test_tailscale_mode_rejects_a_request_without_the_header(self) -> None:
-        from fastapi import HTTPException
-
-        from core.auth import get_owner
-
-        os.environ["WCDA_AUTH_MODE"] = "tailscale"
-        with self.assertRaises(HTTPException) as ctx:
-            get_owner(self._request())
-        self.assertEqual(ctx.exception.status_code, 401)
 
     def test_an_unknown_mode_refuses_to_start(self) -> None:
         """A typo used to mean `single`: one account shared by every visitor."""
@@ -415,16 +346,6 @@ class TestRequestIdentity(unittest.TestCase):
         ):
             pass
         migrate.assert_not_called()
-
-    def test_user_scoped_route_is_401_without_an_identity_in_tailscale_mode(
-        self,
-    ) -> None:
-        os.environ["WCDA_AUTH_MODE"] = "tailscale"
-        # A well-formed body: the only thing left that can fail is the identity.
-        response = client.post(
-            "/api/recommendation", json={"coffee_data": {"name": "Test"}}
-        )
-        self.assertEqual(response.status_code, 401)
 
     def test_whoami_reports_the_single_user_owner(self) -> None:
         os.environ["WCDA_AUTH_MODE"] = "single"

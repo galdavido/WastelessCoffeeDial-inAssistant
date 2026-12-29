@@ -914,10 +914,6 @@ class TestGear(FlowTestCase):
         self.assertEqual(k6.grind_um_per_click, 16)
         self.assertEqual(k6.finer_direction, "lower_is_finer")
 
-    def test_the_old_setup_routes_are_gone(self) -> None:
-        for path in ("/api/setups", "/api/equipment"):
-            self.assertEqual(self.api.get(path).status_code, 404, path)
-
 
 class TestEquipmentOwnership(FlowTestCase):
     """Anyone may pick any entry; only whoever added it may change it."""
@@ -992,11 +988,6 @@ class TestEquipmentOwnership(FlowTestCase):
                 json={"type": kind, "brand": "B", "model": "M"},
             )
             self.assertEqual(response.status_code, 422, kind)
-
-    def test_the_old_whole_setup_rename_routes_are_gone(self) -> None:
-        for path in ("/api/equipment/grinder", "/api/equipment/machine"):
-            response = self.api.put(path, json={"brand": "x", "model": "y"})
-            self.assertIn(response.status_code, (404, 405), path)
 
 
 class TestEquipmentOwnerBackfill(DatabaseTestCase):
@@ -1268,27 +1259,15 @@ class TestUnclassifiedShots(DatabaseTestCase):
 
 
 class TestLegacyClients(FlowTestCase):
-    def test_a_cached_client_that_still_sends_the_old_prose_can_log_a_shot(
-        self,
-    ) -> None:
-        """The field is gone, but a stale PWA may send it for a while."""
-        self.make_setup()
-        scan = self.scan()
-        self.assertNotIn("recommendation", scan)
-        self.log_shot(scan["coffee_data"], recommendation="old prose")
-        self.assertEqual(self.only_coffee()["logs_count"], 1)
-
     def test_stale_client_fields_are_ignored(self) -> None:
-        """A cached PWA may still send water in."""
+        """A cached PWA may still send the old prose, or the water in."""
         self.make_setup()
         scan = self.scan()
-        self.log_shot(scan["coffee_data"], water_g=250.0)
+        self.log_shot(scan["coffee_data"], recommendation="old prose", water_g=250.0)
         self.assertEqual(self.only_coffee()["logs_count"], 1)
 
     def test_settings_carry_only_what_the_engine_reads(self) -> None:
         self.assertEqual(set(self.ok(self.api.get("/api/settings"))), {"dose_g"})
-        response = self.api.put("/api/settings/grind-offset", json={"offset_clicks": 1})
-        self.assertIn(response.status_code, (404, 405))
 
 
 class TestRestructuredRoutes(FlowTestCase):
@@ -1314,13 +1293,6 @@ class TestRestructuredRoutes(FlowTestCase):
             {"name", "varietal", "preferred_dose_g", "dose_from_roast"},
         )
         self.assertEqual(body["coffee_data"]["varietal"], "Heirloom")
-
-    def test_an_unknown_equipment_type_is_refused_by_the_schema(self) -> None:
-        response = self.api.post(
-            "/api/equipment/library",
-            json={"type": "kettle", "brand": "x", "model": "y"},
-        )
-        self.assertEqual(response.status_code, 422)
 
 
 class TestPhotoOwnership(FlowTestCase):

@@ -73,16 +73,12 @@ class TestDataGating(unittest.TestCase):
 
     def test_a_handful_of_shots_is_still_insufficient(self) -> None:
         report = backtest(_history([30, 33, 36]), TARGET, K6, MACHINE)
-        m3 = next(m for m in report.metrics if m.name.startswith("M3"))
-        self.assertFalse(m3.sufficient)
-        self.assertIn("INSUFFICIENT DATA", m3.render())
-
-    def test_thresholds_are_honest_about_what_they_need(self) -> None:
-        report = backtest(_history([30, 33, 36]), TARGET, K6, MACHINE)
         m1 = next(m for m in report.metrics if m.name.startswith("M1"))
         m3 = next(m for m in report.metrics if m.name.startswith("M3"))
         self.assertEqual(m1.required, MIN_PAIRS_FOR_DIRECTION)
         self.assertEqual(m3.required, MIN_SHOTS_FOR_PREDICTION)
+        self.assertFalse(m3.sufficient)
+        self.assertIn("INSUFFICIENT DATA", m3.render())
 
 
 class TestPredictionMetric(unittest.TestCase):
@@ -99,9 +95,9 @@ class TestPredictionMetric(unittest.TestCase):
         """If calibration does not beat its own prior, it earns nothing."""
         history = _history([float(c) for c in range(28, 50)])
         metric = held_out_time_error(history, K6)
-        if metric.baselines.get("prior_only") is not None:
-            assert metric.value is not None
-            self.assertLessEqual(metric.value, metric.baselines["prior_only"])
+        prior = metric.baselines["prior_only"]
+        assert metric.value is not None and prior is not None
+        self.assertLess(metric.value, prior)
 
 
 class TestDirectionMetric(unittest.TestCase):

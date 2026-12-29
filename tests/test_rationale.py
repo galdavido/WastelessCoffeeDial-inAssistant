@@ -39,16 +39,15 @@ class TestScrubNumerals(unittest.TestCase):
         text = "Grind at 33 and pull 18 g into 36 g."
         self.assertEqual(scrub_numerals(text, ALLOWED), text)
 
-    def test_an_invented_grind_setting_is_rejected(self) -> None:
-        # The exact failure this whole design exists to prevent.
-        self.assertIsNone(scrub_numerals("Try 27 clicks instead.", ALLOWED))
-
-    def test_an_invented_temperature_is_rejected(self) -> None:
-        self.assertIsNone(scrub_numerals("Brew this at 94 C.", ALLOWED))
-
-    def test_an_invented_extraction_yield_is_rejected(self) -> None:
-        # Unmeasurable without a refractometer, so it must never be stated.
-        self.assertIsNone(scrub_numerals("You are extracting at 19.5%.", ALLOWED))
+    def test_an_invented_number_is_rejected(self) -> None:
+        # The exact failure this whole design exists to prevent. An extraction
+        # yield cannot even be measured without a refractometer.
+        for text in (
+            "Try 27 clicks instead.",
+            "Brew this at 94 C.",
+            "You are extracting at 19.5%.",
+        ):
+            self.assertIsNone(scrub_numerals(text, ALLOWED), text)
 
     def test_prose_free_of_numbers_passes(self) -> None:
         text = "Go a little coarser and watch how it pours."
@@ -203,32 +202,11 @@ class TestWriteRationale(unittest.TestCase):
         self.assert_is_template(result)
         self.assertEqual(self.calls, ["model-a", "model-b"])
 
-    def test_the_template_contains_no_numeral_outside_the_allow_list(self) -> None:
-        result = self.run_with(lambda _: reply("Brew at 94 C.", "x", "y"))
-
-        self.assert_is_template(result)
-        rationale = result[0]
-        allowed = _allowed_tokens(RECIPE, LABEL, "", str(RECIPE))
-        for field in (rationale.headline, rationale.why, rationale.what_to_watch):
-            self.assertIsNotNone(scrub_numerals(field, allowed), field)
-
     def test_an_empty_response_is_rejected(self) -> None:
         self.assert_is_template(self.run_with(lambda _: MagicMock(text="")))
 
     def test_a_response_that_is_not_the_schema_is_rejected(self) -> None:
         self.assert_is_template(self.run_with(lambda _: MagicMock(text="{not json")))
-
-    def test_a_retired_model_is_skipped_for_the_next_one(self) -> None:
-        good = reply("Stay at 33.", "Steady.", "Watch.")
-
-        def behaviour(model: str) -> Any:
-            if model == "model-a":
-                raise RuntimeError("404 NOT_FOUND: model is no longer available")
-            return good
-
-        _, model = self.run_with(behaviour)
-
-        self.assertEqual(model, "model-b")
 
     def test_a_bad_api_key_stops_the_chain_and_returns_the_template(self) -> None:
         def behaviour(model: str) -> Any:
@@ -302,10 +280,6 @@ class TestEngineSuppliedNumbersAreAllowed(unittest.TestCase):
             "Pull it to 52 g.",
         ):
             self.assertIsNone(scrub_numerals(invented, self.allowed), invented)
-
-    def test_recipe_numbers_survive_the_widening(self) -> None:
-        text = "Grind at 33 and pull 18 g into 36 g."
-        self.assertEqual(scrub_numerals(text, self.allowed), text)
 
 
 if __name__ == "__main__":

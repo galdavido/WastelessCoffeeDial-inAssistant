@@ -22,9 +22,6 @@ def _doc_anchors() -> set[str]:
 
 
 class TestScienceDoc(unittest.TestCase):
-    def test_doc_exists(self) -> None:
-        self.assertTrue(_DOC.is_file(), f"missing {_DOC}")
-
     def test_every_constant_anchor_resolves(self) -> None:
         anchors = _doc_anchors()
         self.assertTrue(anchors, "no {#anchor} headings found in science.md")

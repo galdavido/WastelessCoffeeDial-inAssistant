@@ -98,7 +98,7 @@ class TestConvergence(unittest.TestCase):
         beta = beta_prior(K6)
         recipe = correct(slow, TARGET, beta, K6, FIXED_TEMP_MACHINE)
         assert recipe.grind_clicks is not None and slow.grind_clicks is not None
-        self.assertFalse(is_finer(recipe.grind_clicks, slow.grind_clicks, K6))
+        self.assertTrue(is_finer(slow.grind_clicks, recipe.grind_clicks, K6))
 
     def test_a_fast_shot_is_corrected_finer(self) -> None:
         fast = _pull(42.0)  # gushes
@@ -149,22 +149,11 @@ class TestCameronGuardrail(unittest.TestCase):
         last = history[-1]
         recipe = correct(last, TARGET, beta, K6, FIXED_TEMP_MACHINE)
         guarded = apply_guardrails(recipe, K6, FIXED_TEMP_MACHINE, history, TARGET)
-        if guarded.grind_clicks is not None and last.grind_clicks is not None:
-            self.assertFalse(
-                is_finer(guarded.grind_clicks, last.grind_clicks, K6),
-                "engine tried to grind finer inside the channeling regime",
-            )
-
-    def test_long_and_sour_blocks_finer(self) -> None:
-        long_sour = ShotRecord(
-            dose_g=18.0,
-            grind_clicks=28.0,
-            yield_g=36.0,
-            time_s=45.0,
-            taste_axis="sour",
+        assert guarded.grind_clicks is not None and last.grind_clicks is not None
+        self.assertFalse(
+            is_finer(guarded.grind_clicks, last.grind_clicks, K6),
+            "engine tried to grind finer inside the channeling regime",
         )
-        limit = finest_useful_clicks([long_sour], K6, TARGET)
-        self.assertEqual(limit.clicks, 28.0)
 
     def test_one_sign_warns_but_does_not_stop_the_grinder(self) -> None:
         """A single shot carries clicks of noise (docs/science.md#channeling-detection)."""
@@ -176,6 +165,7 @@ class TestCameronGuardrail(unittest.TestCase):
             taste_axis="sour",
         )
         limit = finest_useful_clicks([long_sour], K6, TARGET)
+        self.assertEqual(limit.clicks, 28.0)
         self.assertIsNone(limit.hard_clicks)
         recipe = Recipe(dose_g=18.0, grind_clicks=25.0)
         guarded = apply_guardrails(recipe, K6, FIXED_TEMP_MACHINE, [long_sour], TARGET)

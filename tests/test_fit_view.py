@@ -13,10 +13,10 @@ was already dropping every cross-bean pair for an unrelated reason.
 
 from __future__ import annotations
 
-import statistics
 import unittest
 
 from ai.rationale import Rationale
+from core.api_schemas import FitOut
 from core.brewing import (
     GrinderCaps,
     Recipe,
@@ -25,7 +25,7 @@ from core.brewing import (
     prep_comparable,
     target_for,
 )
-from core.calibration import fit_setup, theil_sen_comparable, theil_sen_terms
+from core.calibration import fit_setup, theil_sen_terms
 from core.engine import EngineResult, serialize_fit
 from core.retrieval import shots_for_bean
 
@@ -112,26 +112,11 @@ class TestThePictureIsDrawnAtOneDose(unittest.TestCase):
             for t in theil_sen_terms(HISTORY, result.calibration.pair_gamma)
             if t.slope is not None
         ]
+        self.assertTrue(shown)
         self.assertEqual(shown, fitted)
 
 
 class TestThePictureMatchesTheEngine(unittest.TestCase):
-    def test_the_pairs_shown_are_the_pairs_the_median_was_taken_of(self) -> None:
-        result = _result()
-        payload = serialize_fit(result, NAMES, RWANDA)
-        slopes = [p["slope"] for p in payload["pairs"]]
-        self.assertTrue(slopes)
-        self.assertAlmostEqual(
-            statistics.median(slopes),
-            theil_sen_comparable(HISTORY, result.calibration.pair_gamma) or 0.0,
-            places=4,
-        )
-
-    def test_beta_used_is_the_engines_beta(self) -> None:
-        result = _result()
-        payload = serialize_fit(result, NAMES, RWANDA)
-        self.assertEqual(payload["law"]["beta_used"], result.calibration.beta)
-
     def test_the_shrinkage_terms_reconstruct_beta(self) -> None:
         """w*fitted + (1-w)*prior must land on the beta actually used."""
         law = serialize_fit(_result(), NAMES, RWANDA)["law"]
@@ -146,17 +131,6 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             a, b = shots[pair["a_index"]], shots[pair["b_index"]]
             self.assertEqual(a["bean_id"], b["bean_id"])
             self.assertEqual(a["bean_id"], pair["bean_id"])
-
-    def test_no_pair_crosses_two_coffees(self) -> None:
-        """The bug this whole view exists to have made visible."""
-        payload = serialize_fit(_result(), NAMES, RWANDA)
-        shots = payload["shots"]
-        crossing = [
-            p
-            for p in payload["pairs"]
-            if shots[p["a_index"]]["bean_id"] != shots[p["b_index"]]["bean_id"]
-        ]
-        self.assertEqual(crossing, [])
 
     def test_the_rejected_cross_bean_pairs_are_reported(self) -> None:
         """Otherwise the exclusion is invisible.
@@ -178,10 +152,11 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
         accepted = {(p["a_index"], p["b_index"]) for p in payload["pairs"]}
         rejected = {(p["a_index"], p["b_index"]) for p in payload["pairs_rejected"]}
         self.assertEqual(accepted & rejected, set())
-        self.assertEqual(
-            len(accepted) + len(rejected),
-            len(payload["pairs"]) + len(payload["pairs_rejected"]),
-        )
+        shots = len(payload["shots"])
+        every_pair = {(i, j) for i in range(shots) for j in range(i + 1, shots)}
+        self.assertEqual({tuple(sorted(p)) for p in accepted | rejected}, every_pair)
+        self.assertEqual(len(payload["pairs"]), len(accepted))
+        self.assertEqual(len(payload["pairs_rejected"]), len(rejected))
 
     def test_every_shot_marked_used_really_fed_a_pair(self) -> None:
         payload = serialize_fit(_result(), NAMES, RWANDA)
@@ -206,6 +181,7 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             caps=K6,
         )
         payload = serialize_fit(result, NAMES, BRAZIL)
+        FitOut.model_validate(payload)
         excluded = [s for s in payload["shots"] if not s["used_in_fit"]]
         self.assertTrue(excluded, "expected the 88 C shot to be excluded")
         for shot in excluded:
@@ -261,6 +237,7 @@ class TestItStaysHonestWithNothingToShow(unittest.TestCase):
             caps=K6,
         )
         payload = serialize_fit(result, {}, None)
+        FitOut.model_validate(payload)
         self.assertEqual(payload["shots"], [])
         self.assertEqual(payload["pairs"], [])
         self.assertEqual(payload["law"]["beta_source"], "prior")

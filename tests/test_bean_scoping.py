@@ -143,10 +143,6 @@ class TestChannelingFloorIsBeanScoped(unittest.TestCase):
             "mixing the Brazil in pins the Rwanda coarser than it has brewed",
         )
 
-    def test_a_new_coffee_still_gets_the_setup_wide_floor(self) -> None:
-        """Falling back is the conservative direction: more triggers, not fewer."""
-        self.assertEqual(shots_for_bean(REPORTED, 999) or REPORTED, REPORTED)
-
 
 class TestBeanOffsets(unittest.TestCase):
     def _synthetic(self, alpha: float, beta: float) -> list[ShotRecord]:

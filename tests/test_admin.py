@@ -42,18 +42,8 @@ _DB = "postgresql+psycopg2://wcda_readonly:pw@wcda-prod-db-1:5432/barista_db"
 
 
 class TestAdminIsOptional(unittest.TestCase):
-    def test_stats_are_never_open(self) -> None:
-        """The one invariant that must hold in every environment.
-
-        Where the dashboard is not configured the route does not exist (404);
-        where it is, the token gate answers first (401). It is never reachable
-        without a token -- asserting that, rather than a bare 404, keeps the
-        test honest on a machine whose own .env happens to configure it.
-        """
-        client = TestClient(app)
-        self.assertIn(client.get("/api/admin/stats").status_code, (401, 404))
-
     def test_page_and_data_agree_on_whether_it_exists(self) -> None:
+        """Never reachable without a token, whatever this machine's .env says."""
         client = TestClient(app)
         page = client.get("/admin").status_code
         data = client.get("/api/admin/stats").status_code
@@ -90,14 +80,11 @@ class TestAdminTokenGate(unittest.TestCase):
         register_admin_routes(admin_app, str(STATIC))
         self.client = TestClient(admin_app)
 
-    def test_stats_requires_a_token(self) -> None:
-        self.assertEqual(self.client.get("/api/admin/stats").status_code, 401)
-
-    def test_stats_rejects_a_wrong_token(self) -> None:
-        response = self.client.get(
-            "/api/admin/stats", headers={"X-Admin-Token": "not-it"}
-        )
-        self.assertEqual(response.status_code, 401)
+    def test_stats_refuses_a_missing_or_wrong_token(self) -> None:
+        for token in (None, "", "not-it", "s3cret "):
+            headers = {} if token is None else {"X-Admin-Token": token}
+            response = self.client.get("/api/admin/stats", headers=headers)
+            self.assertEqual(response.status_code, 401, repr(token))
 
     def test_page_shell_carries_no_data(self) -> None:
         # The HTML is ungated on purpose: it holds no numbers, only the form
