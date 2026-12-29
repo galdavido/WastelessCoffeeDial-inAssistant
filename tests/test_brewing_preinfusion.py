@@ -329,6 +329,14 @@ class TestPrepAdvice(unittest.TestCase):
         self.assertEqual(pause, 5.0)
         self.assertIn("comparable", note)
 
+    def test_seconds_are_given_to_the_tenth(self) -> None:
+        shots = [
+            _shot(28, 25.0, preinfusion_s=1.8, pause_s=2.8),
+            _shot(29, 24.0, preinfusion_s=1.7, pause_s=2.9),
+        ]
+        advice = prep_advice(shots)
+        self.assertEqual((advice.preinfusion_s, advice.pause_s), (1.8, 2.8))
+
     def test_one_duration_only_asks_for_variation(self) -> None:
         shots = [_shot(33, 28.0, preinfusion_s=8.0) for _ in range(10)]
         _, _, note, _ = prep_advice(shots)

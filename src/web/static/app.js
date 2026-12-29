@@ -2137,7 +2137,7 @@ let wizTicker = null;
 let lastBrewTempC = null;
 
 const TIMER_STAGES = {
-  idle:     { phase: 'Pre-infusion', prompt: 'Tap anywhere to start' },
+  idle:     { phase: 'Pre-infusion', prompt: 'Tap to start' },
   infusing: { phase: 'Pre-infusion', prompt: 'Tap when the gauge starts to move' },
   resting:  { phase: 'Resting',      prompt: 'Tap when you start the pull' },
   pulling:  { phase: 'Pulling',      prompt: 'Tap when you stop the shot' },
@@ -2584,7 +2584,9 @@ function openShotWizard() {
   const dose = currentScanDose() ?? currentCoffeeData?.preferred_dose_g ?? '';
   $('wiz-grind').value = plan?.grind_clicks ?? '';
   $('wiz-dose').value = dose === '' ? '' : String(dose);
-  $('wiz-yield').value = plan?.yield_g ?? '';
+  // Never filled in: whoever did not weigh it would log the target as measured.
+  $('wiz-yield').value = '';
+  $('wiz-yield').placeholder = plan?.yield_g != null ? `aim ${plan.yield_g}` : '36';
   $('wiz-time').value = '';
   // The engine's target if it recommends one, else whatever you used last.
   const temp = plan?.brew_temp_c ?? lastBrewTempC;

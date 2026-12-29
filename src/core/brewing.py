@@ -1832,9 +1832,7 @@ def preinfusion_experiment(
         # Enough shots at the new duration; prep_advice can compare them now.
         return None
 
-    pause = statistics.median(
-        [s.pause_s for s in recorded if s.pause_s is not None] or [0.0]
-    )
+    pause = _median_s([s.pause_s for s in recorded if s.pause_s is not None] or [0.0])
     note = (
         f"Leave the grind exactly as given here and pre-infuse for about "
         f"{target:g} s instead of your usual {baseline:g} s. A finer grind is "
@@ -1849,6 +1847,12 @@ def preinfusion_experiment(
         pause_s=pause if pause > 0 else None,
         note=note,
     )
+
+
+def _median_s(durations: Sequence[float]) -> float:
+    """To the tenth, as the timer measures: the middle of 2.8 and 2.9 is
+    2.8499999999999996 in floating point, and that is shown as it is."""
+    return round(statistics.median(durations), 1)
 
 
 class PrepAdvice(NamedTuple):
@@ -1881,9 +1885,9 @@ def prep_advice(
             ),
         )
 
-    pi = statistics.median([s.preinfusion_s for s in recorded if s.preinfusion_s])
+    pi = _median_s([s.preinfusion_s for s in recorded if s.preinfusion_s])
     pauses = [s.pause_s for s in recorded if s.pause_s is not None]
-    pause = statistics.median(pauses) if pauses else None
+    pause = _median_s(pauses) if pauses else None
 
     if len(recorded) < value_of("min_shots_for_prep_advice"):
         return PrepAdvice(
@@ -1927,8 +1931,8 @@ def prep_advice(
         durations = [s.preinfusion_s for s in shots if s.preinfusion_s]
         rests = [s.pause_s for s in shots if s.pause_s is not None]
         return (
-            statistics.median(durations),
-            statistics.median(rests) if rests else None,
+            _median_s(durations),
+            _median_s(rests) if rests else None,
         )
 
     habit_pi, habit_pause = routine(habit)
