@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from _sim import BedParams, simulate_shot
-from core.brewing import GrinderCaps, ShotRecord
+from core.brewing import GrinderCaps, ShotRecord, beta_prior
 from core.eval_harness import (
     MIN_SHOTS_FOR_PREDICTION,
     MIN_TRAIN_SHOTS,
@@ -24,9 +24,11 @@ from core.eval_harness import (
     held_out_predictions,
 )
 from core.time_models import (
+    AnchoredTimeModel,
     BeanMeanTimeModel,
     EngineTimeModel,
     Predictor,
+    PriorOnlyTimeModel,
     log_time,
 )
 
@@ -123,6 +125,66 @@ class TestHeldOutSchemes(unittest.TestCase):
 
         self.assertEqual(len(points), 6)
         self.assertTrue(all(len(train) == 5 for train in spy.seen))
+
+
+class TestAnchoredModels(unittest.TestCase):
+    """The two ways a correction could place this coffee's level."""
+
+    @staticmethod
+    def _shot(clicks: float, time_s: float, bean_id: int = 1) -> ShotRecord:
+        return ShotRecord(
+            dose_g=18.0,
+            setup_id=1,
+            bean_id=bean_id,
+            grind_clicks=clicks,
+            yield_g=36.0,
+            time_s=time_s,
+        )
+
+    def _predict(self, all_shots: bool, asked: ShotRecord) -> float | None:
+        # Newest first. One setting, so the slope stays the grinder's prior.
+        train = [
+            self._shot(30, 20.0),
+            self._shot(30, 24.0),
+            self._shot(31, 40.0),
+            self._shot(30, 90.0, bean_id=2),
+        ]
+        predict = AnchoredTimeModel(K6, all_shots, "anchored").fit(train)
+        assert predict is not None
+        return predict(asked)
+
+    def test_the_level_is_this_coffees_own(self) -> None:
+        asked = self._shot(30, 1.0)
+        repeats = self._predict(False, asked)
+        every = self._predict(True, asked)
+        assert repeats is not None and every is not None
+        # The last setting's two shots, and only those.
+        self.assertAlmostEqual(repeats, (math.log(10) + math.log(12)) / 2)
+        # The shot at 31 counts too, carried back one click (finer is slower).
+        slope = abs(beta_prior(K6) or 0.0)
+        carried = math.log(20) + slope
+        self.assertAlmostEqual(every, (math.log(10) + math.log(12) + carried) / 3)
+
+    def test_a_coarser_setting_is_predicted_faster(self) -> None:
+        at_30 = self._predict(False, self._shot(30, 1.0))
+        at_33 = self._predict(False, self._shot(33, 1.0))
+        assert at_30 is not None and at_33 is not None
+        self.assertAlmostEqual(at_30 - at_33, 3 * abs(beta_prior(K6) or 0.0))
+
+    def test_a_new_coffee_gets_the_grinders_law(self) -> None:
+        train = _history(10)
+        stranger = replace(train[0], bean_id=99)
+        anchored = AnchoredTimeModel(K6, True, "anchored").fit(train)
+        law = EngineTimeModel(K6).fit(train)
+        assert anchored is not None and law is not None
+        self.assertEqual(anchored(stranger), law(stranger))
+
+    def test_the_baseline_learns_from_the_last_shot_alone(self) -> None:
+        train = _history(10)
+        one = PriorOnlyTimeModel(K6).fit(train)
+        same = EngineTimeModel(K6).fit(train[:1])
+        assert one is not None and same is not None
+        self.assertEqual(one(train[3]), same(train[3]))
 
 
 class TestCompareModels(unittest.TestCase):

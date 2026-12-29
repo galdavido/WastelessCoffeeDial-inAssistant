@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from _db import Seeded, require_database
+from core import admin_db
 from core.admin_db import admin_enabled
 from core.admin_routes import register_admin_routes
 from core.admin_stats import (
@@ -85,6 +86,25 @@ class TestAdminTokenGate(unittest.TestCase):
             headers = {} if token is None else {"X-Admin-Token": token}
             response = self.client.get("/api/admin/stats", headers=headers)
             self.assertEqual(response.status_code, 401, repr(token))
+
+    def test_the_right_token_opens_the_numbers(self) -> None:
+        """Through the second engine, which nothing else here goes near."""
+        require_database()
+        url = os.environ["DATABASE_URL"]
+        token = {"X-Admin-Token": "s3cret"}
+        with (
+            patch.dict(os.environ, {"WCDA_ADMIN_DATABASE_URL": url}),
+            patch.object(admin_db, "_engine", None),
+            patch.object(admin_db, "_factory", None),
+        ):
+            response = self.client.get("/api/admin/stats?days=30", headers=token)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["summary"]["days"], 30)
+            bad = self.client.get("/api/admin/stats?days=31", headers=token)
+            self.assertEqual(bad.status_code, 400)
+            engine = admin_db._engine  # pyright: ignore[reportPrivateUsage]
+            assert engine is not None
+            engine.dispose()
 
     def test_page_shell_carries_no_data(self) -> None:
         # The HTML is ungated on purpose: it holds no numbers, only the form

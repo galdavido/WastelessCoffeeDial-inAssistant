@@ -347,6 +347,33 @@ class TestRequestIdentity(unittest.TestCase):
             pass
         migrate.assert_not_called()
 
+    def test_every_api_route_asks_who_you_are(self) -> None:
+        """A new route that forgets `get_owner` would serve anybody's data."""
+        public = {"/api/version", "/api/auth/code", "/api/auth/verify"}
+        # Signing out without being signed in is not an error.
+        public.add("/api/auth/sign-out")
+        accounts_only = {
+            "/api/account",
+            "/api/account/export",
+            "/api/account/delete-code",
+            "/api/reports",
+        }
+        routes = [
+            (method, path)
+            for path, operations in app.openapi()["paths"].items()
+            for method in operations
+            if path.startswith("/api/") and path not in public
+        ]
+        self.assertGreater(len(routes), 25)
+        for mode in ("tailscale", "accounts"):
+            os.environ["WCDA_AUTH_MODE"] = mode
+            for method, path in routes:
+                hidden = mode == "tailscale" and path in accounts_only
+                url = re.sub(r"\{\w+\}", "1", path)
+                with self.subTest(mode=mode, method=method, path=path):
+                    response = client.request(method, url)
+                    self.assertEqual(response.status_code, 404 if hidden else 401)
+
     def test_whoami_reports_the_single_user_owner(self) -> None:
         os.environ["WCDA_AUTH_MODE"] = "single"
         os.environ["WCDA_SINGLE_USER"] = "owner"

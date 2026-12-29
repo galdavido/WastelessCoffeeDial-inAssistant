@@ -6,20 +6,15 @@ a comb of mains harmonics over noise, a grinder is loud broadband noise.
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
-import subprocess
 import unittest
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from _js import run_js, source
 from core.web_server import app
-
-_SOUND_JS = Path(__file__).resolve().parents[1] / "src/web/static/sound.js"
 
 _BENCH = """
 let seed = 7;
@@ -49,18 +44,7 @@ const hear = (pieces) => {
 
 
 def _node(expression: str) -> Any:
-    node = shutil.which("node")
-    if node is None:
-        raise unittest.SkipTest("node not available")
-    script = (
-        _SOUND_JS.read_text(encoding="utf-8")
-        + _BENCH
-        + f"console.log(JSON.stringify({expression}));"
-    )
-    done = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
-    if done.returncode:
-        raise AssertionError(done.stderr)
-    return json.loads(done.stdout)
+    return run_js(source("sound.js") + _BENCH, expression)
 
 
 class TestSwitch(unittest.TestCase):
