@@ -103,9 +103,8 @@ def thinking_level_for(model_name: str, *, default: str = "low") -> str | None:
     """The ``thinking_level`` to request for a model, or None if unsupported.
 
     Gemini 3.x accepts ``"low"`` or ``"high"``; ``"high"`` is extended
-    reasoning. Older models reject the parameter, and that rejection is fatal
-    rather than skippable, so the version gate is explicit rather than a
-    try/except.
+    reasoning. Older models reject the parameter, which would cost each of them
+    its turn, so the version gate is explicit rather than a try/except.
 
     Both call sites are in a path where the user is waiting, so both default to
     ``"low"``. ``WCDA_GEMINI_THINKING`` (low | high | off) overrides every path.
@@ -139,58 +138,13 @@ def json_config(
     )
 
 
-def is_transient_model_error(error: Exception) -> bool:
-    message = str(error).lower()
-    return any(
-        marker in message
-        for marker in (
-            "high demand",
-            "resource exhausted",
-            "temporarily unavailable",
-            "service unavailable",
-            "quota",
-            "rate limit",
-            "overloaded",
-            "deadline exceeded",
-            "timed out",
-            "timeout",
-        )
-    )
-
-
-def is_model_unavailable_error(error: Exception) -> bool:
-    """True when *this model* cannot be used but another one still might.
-
-    A retired model name is the case that matters: gemini-2.5-flash-lite began
-    returning 404 "no longer available" while still appearing in models.list.
-    That is not transient, but it is also no reason to abandon the remaining
-    candidates -- which is exactly what the old break did, hiding a working
-    gemini-flash-lite-latest behind a dead name.
-    """
-    message = str(error).lower()
-    return any(
-        marker in message
-        for marker in (
-            "not_found",
-            "not found",
-            "no longer available",
-            "is not supported",
-            "unsupported",
-            "unrecognized",
-            "unrecognised",
-            "unknown field",
-            "unknown name",
-            "invalid_argument",
-        )
-    )
-
-
 def should_try_next_model(error: Exception) -> bool:
     """Whether to fall through to the next candidate after ``error``.
 
     Only a fault that every candidate would hit alike -- a bad API key, a
-    revoked project -- is worth stopping the chain for. Anything specific to
-    one model should cost that model its turn, nothing more.
+    revoked project -- is worth stopping the chain for. Anything else, from a
+    retired name to a dropped connection, costs that model its turn and nothing
+    more: the budget is what bounds the wait.
     """
     message = str(error).lower()
     fatal = (
@@ -203,9 +157,7 @@ def should_try_next_model(error: Exception) -> bool:
         "401",
         "403",
     )
-    if any(marker in message for marker in fatal):
-        return False
-    return is_transient_model_error(error) or is_model_unavailable_error(error)
+    return not any(marker in message for marker in fatal)
 
 
 def _arrange_cleanup(

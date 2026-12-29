@@ -41,7 +41,7 @@ class TestModelSelection(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(attempts, ["m1", "m2", "m3"])
 
-    def test_try_model_candidates_stops_on_non_transient_error(self) -> None:
+    def test_try_model_candidates_stops_on_an_error_they_all_share(self) -> None:
         attempts: list[str] = []
 
         def call_model(model_name: str) -> str:
@@ -62,12 +62,8 @@ class TestModelSelection(unittest.TestCase):
 
 
 class TestThinkingLevel(unittest.TestCase):
-    """Only Gemini 3.x takes thinking_level, and sending it elsewhere aborts.
-
-    try_model_candidates treats an unrecognised-parameter error as
-    non-transient and stops the chain, so the version gate has to hold for
-    every fallback entry, not just the ones we expect to be reached.
-    """
+    """Only Gemini 3.x takes thinking_level; sent elsewhere it is an error, which
+    would cost every older fallback its turn."""
 
     def setUp(self) -> None:
         self._saved = os.environ.pop("WCDA_GEMINI_THINKING", None)
@@ -190,14 +186,17 @@ class TestDeadModelsAreSkippedNotFatal(unittest.TestCase):
         self.assertEqual(result, "ok")
         self.assertEqual(seen, ["dead", "alive"])
 
-    def test_an_overloaded_model_falls_through_too(self) -> None:
-        self.assertTrue(
-            should_try_next_model(
-                RuntimeError(
-                    "503 UNAVAILABLE. This model is currently experiencing high demand."
-                )
-            )
-        )
+    def test_a_model_that_fails_in_any_way_of_its_own_costs_only_its_turn(self) -> None:
+        """The chain used to go on only after errors on a list, and a plain 500
+        or a dropped connection was not on it."""
+        for message in (
+            "503 UNAVAILABLE. This model is currently experiencing high demand.",
+            "503 UNAVAILABLE. The service is currently unavailable.",
+            "500 INTERNAL. An internal error has occurred.",
+            "Server disconnected without sending a response.",
+            "[Errno 104] Connection reset by peer",
+        ):
+            self.assertTrue(should_try_next_model(RuntimeError(message)), message)
 
 
 class TestBudgetOverride(unittest.TestCase):
