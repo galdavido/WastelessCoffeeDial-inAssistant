@@ -56,6 +56,10 @@ def _not_in_the_future(value: date) -> date:
 RoastDate = Annotated[date, AfterValidator(_not_in_the_future)]
 
 
+TasteAxis = Literal["very_sour", "sour", "balanced", "bitter", "very_bitter"]
+Rating = Annotated[int, Field(ge=1, le=5)]
+
+
 class FeedbackRequest(BaseModel):
     coffee_data: dict[str, Any]
     actual_grind: GrindSetting | None = None
@@ -68,12 +72,12 @@ class FeedbackRequest(BaseModel):
     # reports tenths, and an int here rejected every timed shot outright.
     # Rounding to the second happens on the way into the row.
     time_s: Seconds | None = None
-    taste_axis: (
-        Literal["very_sour", "sour", "balanced", "bitter", "very_bitter"] | None
-    ) = None
+    taste_axis: TasteAxis | None = None
     astringent: bool | None = None
     # Optional 1-5 score; an older cached client sends none.
-    rating: Annotated[int, Field(ge=1, le=5)] | None = None
+    rating: Rating | None = None
+    # Nothing came out. Any outcome sent beside it is not stored.
+    choked: bool = False
     brew_temp_c: Annotated[float, Field(allow_inf_nan=False, ge=0, le=150)] | None = (
         None
     )
@@ -85,6 +89,21 @@ class FeedbackRequest(BaseModel):
     # it was asked for, the AI's. Both are stored; neither is "the one followed".
     recommendation_id: int | None = None
     ai_recommendation_id: int | None = None
+
+
+class ShotOutcomeInput(BaseModel):
+    """How a logged shot came out, corrected.
+
+    It replaces the whole outcome, so every field has to be there: one left
+    out would otherwise be wiped without anybody asking for it.
+    """
+
+    yield_g: Grams | None
+    time_s: Seconds | None
+    taste_axis: TasteAxis | None
+    astringent: bool | None
+    rating: Rating | None
+    choked: bool
 
 
 class RecommendationRequest(BaseModel):

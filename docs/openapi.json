@@ -247,6 +247,10 @@
             ],
             "title": "Band"
           },
+          "choked": {
+            "title": "Choked",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -402,6 +406,7 @@
           "taste_axis",
           "astringent",
           "rating",
+          "choked",
           "data_quality",
           "tr",
           "band",
@@ -1301,6 +1306,11 @@
               }
             ],
             "title": "Brew Temp C"
+          },
+          "choked": {
+            "default": false,
+            "title": "Choked",
+            "type": "boolean"
           },
           "coffee_data": {
             "additionalProperties": true,
@@ -2889,6 +2899,93 @@
         "title": "ScanOut",
         "type": "object"
       },
+      "ShotOutcomeInput": {
+        "description": "How a logged shot came out, corrected.\n\nIt replaces the whole outcome, so every field has to be there: one left\nout would otherwise be wiped without anybody asking for it.",
+        "properties": {
+          "astringent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Astringent"
+          },
+          "choked": {
+            "title": "Choked",
+            "type": "boolean"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "taste_axis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "very_sour",
+                  "sour",
+                  "balanced",
+                  "bitter",
+                  "very_bitter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taste Axis"
+          },
+          "time_s": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time S"
+          },
+          "yield_g": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield G"
+          }
+        },
+        "required": [
+          "yield_g",
+          "time_s",
+          "taste_axis",
+          "astringent",
+          "rating",
+          "choked"
+        ],
+        "title": "ShotOutcomeInput",
+        "type": "object"
+      },
       "StatusOut": {
         "additionalProperties": false,
         "properties": {
@@ -4169,6 +4266,94 @@
           }
         },
         "summary": "Update Dose"
+      }
+    },
+    "/api/shots/{shot_id}": {
+      "delete": {
+        "description": "Delete one shot. The coffee stays, even without any shots left.",
+        "operationId": "delete_shot_api_shots__shot_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shot_id",
+            "required": true,
+            "schema": {
+              "title": "Shot Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Shot"
+      },
+      "put": {
+        "description": "Correct how one shot came out: weight, time, taste, or that it choked.",
+        "operationId": "update_shot_api_shots__shot_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shot_id",
+            "required": true,
+            "schema": {
+              "title": "Shot Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShotOutcomeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Shot"
       }
     },
     "/api/version": {

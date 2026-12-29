@@ -288,6 +288,7 @@ def _bean_shot(**overrides: Any) -> dict[str, Any]:
         "taste_axis": "balanced",
         "astringent": False,
         "rating": 4,
+        "choked": False,
         "data_quality": "complete",
         "tr": 15.0,
         "band": "in",

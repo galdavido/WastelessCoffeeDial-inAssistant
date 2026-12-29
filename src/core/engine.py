@@ -61,6 +61,7 @@ from .calibration import (
     slope_fit_ready,
     theil_sen_pairs,
 )
+from .choked import keep_off_choked
 from .next_step import corrected_recipe
 from .retrieval import (
     BeanFeatures,
@@ -69,12 +70,13 @@ from .retrieval import (
     classify_tier,
     fetch_bean_features,
     fetch_calibration_shots,
+    fetch_pulls,
     shots_for_bean,
 )
 
 # Stored with every recommendation, so a backtest can tell engines apart.
 # Bump it whenever a change can move a recipe number or the advice.
-ENGINE_VERSION = "1.4.1"
+ENGINE_VERSION = "1.5.0"
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,10 @@ def recommend(
             calibration.gamma,
         )
 
+    # Last, because it only ever makes the grind coarser, and nothing after it
+    # may take the recipe back to a setting this coffee choked at.
+    pulls = fetch_pulls(db, owner, setup_id, bean_id)
+    recipe = keep_off_choked(recipe, caps, pulls, calibration.beta)
     recipe = replace(recipe, basis=basis, confidence=calibration.confidence)
     # Pre-infusion: a second resistance reading, and advice once there is
     # enough of it to say anything honest.
@@ -368,8 +374,8 @@ def _first_shot_recipe(
         grind = snap_to_step(grind, caps)
         basis = "setup_law"
         notes.append(
-            "this is your first shot on this coffee, so the setting comes "
-            "from how your grinder has behaved"
+            "no shot on this coffee has been measured yet, so the setting "
+            "comes from how your grinder has behaved"
             + (
                 ", nudged toward the similar coffees you have brewed"
                 if borrowed

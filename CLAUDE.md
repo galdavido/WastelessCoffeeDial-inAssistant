@@ -51,7 +51,7 @@ The tree is in README's "Project layout"; what it does not say:
   with the log), `uploads.py` (whose each photo is),
   DB bootstrap/session, and the engine: `engine.py` orchestrates `retrieval.py`
   → `calibration.py` → `next_step.py` (best-recipe memory, then the correction)
-  → `brewing.py` (pure, no DB) → rationale. `taste.py` (pure) pools the tastings
+  → `brewing.py` (pure, no DB) → `choked.py` (pure; the last word on the grind) → rationale. `taste.py` (pure) pools the tastings
   of one recipe and learns how consistent the taster is; `next_step.py` uses it.
   `eval_harness.py` + `backtest_cli.py` measure it; `time_models.py` is the
   model interface the harness scores, and `challengers.py` the scikit-learn
@@ -225,6 +225,10 @@ The commands are in README's "Tests and checks".
 - **A shot sent twice is stored once** (`shots._saved_already`): the same outcome
   on the same `recommendation_id` is a save whose answer was lost. The app must
   keep using each recipe for one shot only.
+- **A choked shot is never a measurement** (`dial_in_logs.choked`,
+  `core/choked.py`): it has no time, weight or taste, and only keeps this
+  coffee's grind coarser. Outcomes are written through `shots.outcome_columns`,
+  which sees to that and grades the shot.
 - **`benchTurn` in `app.js` goes up when another coffee is opened.** Anything that
   awaits and then writes to the bench compares it first, or a slow scan lands
   under somebody's running shot. Saving a shot holds the wizard open instead

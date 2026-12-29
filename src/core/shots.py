@@ -7,13 +7,13 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from database.models import Bean, BrewSetup, DialInLog, Recommendation
+from database.models import Bean, BrewSetup, DialInLog, Recommendation, as_float
 
-from .beans import match_bean, transient_bean
+from .beans import latest_photo_log, match_bean, transient_bean
 from .parsing import parse_grind_clicks
 from .setups import get_default_dose_g
 from .uploads import owns_upload
-from .web_schemas import FeedbackRequest, LogDetailsInput
+from .web_schemas import FeedbackRequest, LogDetailsInput, ShotOutcomeInput
 
 
 def classify_data_quality(
@@ -39,6 +39,43 @@ def classify_data_quality(
         and has_outcome
     )
     return "measured" if complete else "partial"
+
+
+def outcome_columns(
+    *,
+    grind_clicks: float | None,
+    yield_g: float | None,
+    time_s: float | None,
+    taste_axis: str | None,
+    astringent: bool | None,
+    rating: int | None,
+    choked: bool,
+) -> dict[str, Any]:
+    """The columns that say how a shot came out, and what it is good for.
+
+    A choked shot has no outcome: whatever a form still held is dropped, so
+    that nothing nobody measured is ever read as a measurement.
+    """
+    if choked:
+        yield_g = time_s = taste_axis = astringent = rating = None
+    # The wizard's timer measures tenths; the column is whole seconds.
+    seconds = None if time_s is None else round(time_s)
+    return {
+        "yield_g": yield_g,
+        "time_s": seconds,
+        "taste_axis": taste_axis,
+        "astringent": astringent,
+        "rating": rating,
+        "choked": choked,
+        "data_quality": classify_data_quality(
+            grind_clicks=grind_clicks,
+            time_s=seconds,
+            yield_g=yield_g,
+            rating=rating,
+            taste_axis=taste_axis,
+            astringent=astringent,
+        ),
+    }
 
 
 def resolve_log_values(
@@ -221,8 +258,15 @@ def save_shot(
     # generated numbers back in as if they were measurements.
     grind_setting = body.actual_grind.strip() if body.actual_grind else "Unknown"
     grind_clicks = parse_grind_clicks(grind_setting)
-    # The wizard's timer measures tenths; the column is whole seconds.
-    time_s = None if body.time_s is None else round(body.time_s)
+    outcome = outcome_columns(
+        grind_clicks=grind_clicks,
+        yield_g=body.yield_g,
+        time_s=body.time_s,
+        taste_axis=body.taste_axis,
+        astringent=body.astringent,
+        rating=body.rating,
+        choked=body.choked,
+    )
     dose_g = body.dose_g if body.dose_g is not None else get_default_dose_g(db, owner)
 
     saved = _saved_already(
@@ -231,11 +275,7 @@ def save_shot(
         body.recommendation_id,
         grind_setting=grind_setting,
         dose_g=dose_g,
-        yield_g=body.yield_g,
-        time_s=time_s,
-        taste_axis=body.taste_axis,
-        astringent=body.astringent,
-        rating=body.rating,
+        **outcome,
     )
     if saved is not None:
         return saved, False
@@ -261,26 +301,35 @@ def save_shot(
         dose_g=dose_g,
         # Whatever the user actually measured; anything they left blank
         # stays None rather than being filled with a default.
-        yield_g=body.yield_g,
-        time_s=time_s,
-        taste_axis=body.taste_axis,
-        astringent=body.astringent,
-        rating=body.rating,
+        **outcome,
         brew_temp_c=body.brew_temp_c,
         preinfusion_s=body.preinfusion_s,
         pause_s=body.pause_s,
         recommendation_id=proposals.get("engine"),
         ai_recommendation_id=ai_recommendation_id,
-        data_quality=classify_data_quality(
-            grind_clicks=grind_clicks,
-            time_s=time_s,
-            yield_g=body.yield_g,
-            rating=body.rating,
-            taste_axis=body.taste_axis,
-            astringent=body.astringent,
-        ),
         image_path=image_name if owns_upload(db, owner, image_name) else None,
     )
     db.add(log)
     db.commit()
     return log, True
+
+
+def correct_shot(log: DialInLog, body: ShotOutcomeInput) -> None:
+    """Replace how a logged shot came out. The caller commits."""
+    columns = outcome_columns(
+        grind_clicks=as_float(log.grind_clicks), **body.model_dump()
+    )
+    for column, value in columns.items():
+        setattr(log, column, value)
+
+
+def remove_shot(db: Any, log: DialInLog) -> None:
+    """Delete one shot, keeping its coffee and the bag photo. The caller commits.
+
+    The photo hangs on the shot logged after the scan, so it moves to one that
+    stays unless another already has one.
+    """
+    others = [other for other in log.bean.logs if other.id != log.id]
+    if log.image_path and others and latest_photo_log(others) is None:
+        others[0].image_path = log.image_path
+    db.delete(log)
