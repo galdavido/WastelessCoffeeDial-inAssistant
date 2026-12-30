@@ -634,6 +634,16 @@ class TestLibrary(FlowTestCase):
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
         self.assertEqual(self.ok(self.api.get("/api/logs"))["entries"], [])
 
+    def test_deleting_a_coffee_keeps_another_coffees_shot(self) -> None:
+        """Even one that was brewed from the deleted coffee's recipe."""
+        doomed, kept = Seeded(self.api.owner), Seeded(self.api.owner)
+        recipe = doomed.add_recommendation()
+        shot = kept.add_shot(recommendation_id=recipe, ai_recommendation_id=recipe)
+
+        self.ok(self.api.delete(f"/api/logs/{doomed.bean_id}"))
+        shots = self.ok(self.api.get(f"/api/beans/{kept.bean_id}/shots"))["shots"]
+        self.assertEqual([s["id"] for s in shots], [shot])
+
     def test_one_user_cannot_see_or_touch_another_users_coffee(self) -> None:
         self.make_setup()
         self.log_shot(self.scan()["coffee_data"])
@@ -888,6 +898,12 @@ class TestGear(FlowTestCase):
         grinder = self._add("grinder", "G")
         body = {"grinder_id": grinder["id"], "machine_id": grinder["id"]}
         self.assertEqual(self.api.put("/api/gear", json=body).status_code, 400)
+
+    def test_a_grinder_in_use_cannot_be_made_a_machine(self) -> None:
+        grinder = self.make_setup()["grinder"]
+        body = {"type": "espresso_machine", "brand": "Test", "model": "Hand grinder"}
+        url = f"/api/equipment/library/{grinder['id']}"
+        self.assertEqual(self.api.put(url, json=body).status_code, 400)
 
     def test_unused_gear_can_be_deleted_after_switching_away(self) -> None:
         old = self.make_setup()

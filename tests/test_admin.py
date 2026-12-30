@@ -228,11 +228,20 @@ class TestAdminStatsAgainstTheDatabase(unittest.TestCase):
         self.assertEqual(after["days"], self.DAYS)
 
     def test_a_previous_window_with_shots_gives_a_percentage_change(self) -> None:
+        from database.database import SessionLocal
+
         seeded = Seeded()
         seeded.add_shot(created_at=datetime.now(UTC) - timedelta(days=45))
         seeded.add_shot()
 
-        self.assertIsInstance(self.summary()["shots_change_pct"], float)
+        now = self.summary()["shots"]
+        with SessionLocal() as db:
+            before = fleet_summary(db, self.DAYS * 2)["shots"] - now
+
+        self.assertEqual(
+            self.summary()["shots_change_pct"],
+            round(100 * (now - before) / before, 1),
+        )
 
     def test_weekly_activity_puts_this_weeks_shots_in_this_week(self) -> None:
         from database.database import SessionLocal

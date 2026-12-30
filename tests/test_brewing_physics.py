@@ -67,6 +67,12 @@ class TestGrindLaw(unittest.TestCase):
         assert beta is not None
         self.assertGreater(beta, 0)
 
+    def test_beta_prior_for_a_grinder_nobody_measured(self) -> None:
+        unknown = GrinderCaps(finer_direction="lower_is_finer")
+        inverted = GrinderCaps(finer_direction="higher_is_finer")
+        self.assertAlmostEqual(beta_prior(unknown), -0.06)
+        self.assertAlmostEqual(beta_prior(inverted), 0.06)
+
     def test_solve_grind_round_trips(self) -> None:
         beta = beta_prior(K6)
         assert beta is not None
@@ -131,6 +137,16 @@ class TestRoastTimeModifier(unittest.TestCase):
             shifted = self._band(roast) != self._band(None)
             moved_temp = temp_band_for_roast(roast) != temp_band_for_roast(3)
             self.assertEqual(shifted, moved_temp, roast)
+
+    def test_a_darker_roast_is_brewed_cooler(self) -> None:
+        """docs/science.md#temp-by-roast."""
+        for roasts, band in (
+            ((1, 2), (94.0, 96.0)),
+            ((3, None), (92.0, 94.0)),
+            ((4, 5), (90.5, 92.5)),
+        ):
+            for roast in roasts:
+                self.assertEqual(temp_band_for_roast(roast), band, roast)
 
 
 class TestSimulatorReproducesCameron(unittest.TestCase):

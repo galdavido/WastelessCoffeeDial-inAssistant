@@ -238,6 +238,15 @@ class TestMailing(ReportsTestCase):
             run_housekeeping()
         self.assertEqual([mail["text"] for mail in self.sent], ["good"])
 
+    def test_a_mail_server_that_is_down_is_not_asked_for_every_report(self) -> None:
+        browser = self.sign_in()
+        self.mail_fails = True
+        for _ in range(5):
+            self.ok(self.send(browser))
+        with patch("core.bug_reports.send_report", side_effect=MailError("down")) as m:
+            run_housekeeping()
+        self.assertEqual(m.call_count, 3)
+
     def test_what_a_report_says_never_reaches_the_log(self) -> None:
         browser = self.sign_in()
         self.sql(

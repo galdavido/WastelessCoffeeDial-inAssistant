@@ -632,6 +632,33 @@ class TestDeadband(unittest.TestCase):
         self.assertGreater(sigma, 0.12)
 
 
+class TestFreshCoffee(unittest.TestCase):
+    """docs/science.md#fresh-band: twice the band, half the move."""
+
+    def _grind(self, time_s: float, days: int) -> float:
+        """What comes after 33 clicks, at the target's own ratio."""
+        last = ShotRecord(18.0, grind_clicks=33.0, yield_g=36.0, time_s=time_s)
+        recipe = correct(
+            last,
+            TARGET,
+            beta_prior(K6),
+            K6,
+            FIXED_TEMP_MACHINE,
+            days_since_roast=days,
+        )
+        assert recipe.grind_clicks is not None
+        return recipe.grind_clicks
+
+    def test_a_shot_just_outside_the_band_does_not_move_the_grind(self) -> None:
+        for time_s in (22.8, 32.2):  # the band is 25 to 30 s
+            self.assertNotEqual(self._grind(time_s, days=20), 33.0, time_s)
+            self.assertEqual(self._grind(time_s, days=3), 33.0, time_s)
+
+    def test_one_far_outside_moves_it_by_less(self) -> None:
+        self.assertGreater(self._grind(50.0, days=3), 33.0)
+        self.assertLess(self._grind(50.0, days=3), self._grind(50.0, days=20))
+
+
 class TestGuardrailInvariants(unittest.TestCase):
     def test_output_never_escapes_hardware_bounds(self) -> None:
         random.seed(7)

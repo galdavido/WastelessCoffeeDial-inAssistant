@@ -139,12 +139,17 @@ class TestChainIsBounded(HangingModels):
     """
 
     def test_the_budget_covers_the_chain_not_each_attempt(self) -> None:
-        """Three slow models must not cost three budgets."""
+        """Three slow models must not cost three budgets, nor three requests."""
+        asked: list[str] = []
+
+        def call(model_name: str) -> str:
+            asked.append(model_name)
+            return self.hang(model_name)
 
         started = time.monotonic()
         result, error = try_model_candidates(
             ("a", "b", "c"),
-            call_model=self.hang,
+            call_model=call,
             evaluate_result=lambda r: (True, None),
             budget_s=0.5,
         )
@@ -155,6 +160,7 @@ class TestChainIsBounded(HangingModels):
         # Three budgets would be 1.5 s. The caller is released; the thread
         # itself is only abandoned.
         self.assertLess(elapsed, 1.3)
+        self.assertEqual(asked, ["a"])
 
 
 class TestDeadModelsAreSkippedNotFatal(unittest.TestCase):

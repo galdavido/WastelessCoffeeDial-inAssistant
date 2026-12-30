@@ -149,9 +149,17 @@ class TestDeletingAShot(ShotTestCase):
         first = self.pull()
         photo = self.only_coffee()["latest_log"]["image_url"]
         self.assertIsNotNone(photo)
-        self.pull(image_name=None)
+        del self.coffee["image_name"]  # opened from the library, not scanned
+        self.pull()
         self.ok(self.api.delete(f"/api/shots/{first['id']}"))
         self.assertEqual(self.only_coffee()["latest_log"]["image_url"], photo)
+
+    def test_a_newer_bags_photo_is_not_replaced_by_it(self) -> None:
+        first = self.pull()
+        self.pull(image_name=self.scan()["coffee_data"]["image_name"])
+        newer = self.only_coffee()["latest_log"]["image_url"]
+        self.ok(self.api.delete(f"/api/shots/{first['id']}"))
+        self.assertEqual(self.only_coffee()["latest_log"]["image_url"], newer)
 
 
 class TestAChokedShot(ShotTestCase):

@@ -271,6 +271,12 @@ class TestEngineSuppliedNumbersAreAllowed(unittest.TestCase):
         text = "This is drawn from 7 settings you have already measured."
         self.assertEqual(scrub_numerals(text, self.allowed), text)
 
+    def test_the_ratio_is_allowed_as_people_write_it(self) -> None:
+        allowed = _allowed_tokens(replace(RECIPE, yield_g=41.4))
+        for text in ("A 1:2.3 ratio.", "A 1:2,3 ratio."):
+            self.assertEqual(scrub_numerals(text, allowed), text)
+        self.assertIsNone(scrub_numerals("A 1:2.5 ratio.", allowed))
+
     def test_an_invented_number_is_still_rejected(self) -> None:
         """The layer still has to do its job."""
         for invented in (

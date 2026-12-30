@@ -288,6 +288,16 @@ class TestResistanceCorroboration(unittest.TestCase):
         assert note is not None
         self.assertIn("puck prep", note)
 
+    def test_slow_pressure_build_with_a_normal_pull_points_at_the_top(self) -> None:
+        peers = [
+            _shot(33, 28.0, preinfusion_s=8.0),
+            _shot(33, 27.0, preinfusion_s=8.0),
+        ]
+        odd = _shot(33, 28.0, preinfusion_s=20.0)
+        self.assertIn(
+            "denser at the top", resistance_disagreement(odd, [odd, *peers]) or ""
+        )
+
     def test_both_readings_moving_together_is_not_flagged(self) -> None:
         """A genuinely finer puck is slower to pressurise and slower to pull."""
         peers = [
