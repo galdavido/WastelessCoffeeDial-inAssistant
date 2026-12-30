@@ -2504,6 +2504,14 @@
         "additionalProperties": false,
         "description": "Every number on the recipe card; all of them decided by the engine.",
         "properties": {
+          "band_time_hi_s": {
+            "title": "Band Time Hi S",
+            "type": "number"
+          },
+          "band_time_lo_s": {
+            "title": "Band Time Lo S",
+            "type": "number"
+          },
           "basis": {
             "enum": [
               "prior",
@@ -2577,6 +2585,17 @@
             "title": "Prep Is Usual",
             "type": "boolean"
           },
+          "proven_time_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proven Time S"
+          },
           "step": {
             "anyOf": [
               {
@@ -2633,6 +2652,9 @@
           "brew_temp_c",
           "target_time_lo_s",
           "target_time_s",
+          "band_time_lo_s",
+          "band_time_hi_s",
+          "proven_time_s",
           "preinfusion_s",
           "pause_s",
           "prep_is_usual",

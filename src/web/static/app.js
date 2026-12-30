@@ -2271,13 +2271,17 @@ function liveElapsed() {
 }
 
 /* What a phase aims for, straight from the recipe: `lo`-`hi` seconds, or null
-   when the engine has nothing to say. `usual` marks the user's own habit. */
+   when the engine has nothing to say. `usual` marks the user's own habit;
+   `proven` is the shot time that already tasted right on this coffee. */
 function timerTarget(phase) {
   const r = currentRecipe;
   if (!r) return null;
   if (phase === 'shot') {
-    const hi = r.target_time_s ?? null;
-    return hi === null ? null : { lo: r.target_time_lo_s ?? hi, hi, usual: false };
+    const hi = r.band_time_hi_s ?? r.target_time_s ?? null;
+    return hi === null ? null : {
+      lo: r.band_time_lo_s ?? r.target_time_lo_s ?? hi, hi, usual: false,
+      proven: r.proven_time_s ?? null,
+    };
   }
   const s = (phase === 'pre' ? r.preinfusion_s : r.pause_s) ?? null;
   return s === null ? null : { lo: s, hi: s, usual: Boolean(r.prep_is_usual) };
@@ -2288,13 +2292,15 @@ function secondsLabel(target) {
   return target.lo === target.hi ? `${n(target.hi)} s` : `${n(target.lo)}–${n(target.hi)} s`;
 }
 
-/* Where the running shot is against its window. A single-number target counts
-   as met while the clock rounds to it. */
+/* Where the running shot is against its window. A single number, the proven
+   time included, counts as met while the clock rounds to it. */
 function shotBand(elapsed, target) {
   if (!target) return 'none';
   const pad = target.lo === target.hi ? 0.5 : 0;
-  if (elapsed < target.lo - pad) return 'before';
-  return elapsed <= target.hi + pad ? 'in' : 'past';
+  const proven = target.proven ?? null;
+  if (proven !== null && Math.abs(elapsed - proven) <= 0.5) return 'in';
+  if (elapsed >= target.lo - pad && elapsed <= target.hi + pad) return 'in';
+  return elapsed < Math.max(target.lo, proven ?? 0) ? 'before' : 'past';
 }
 
 function renderTimerTarget(target) {
@@ -2308,6 +2314,12 @@ function renderTimerTarget(target) {
     arc.style.strokeDasharray = `${length} ${60 - length}`;
     arc.style.strokeDashoffset = String(-from);
   }
+  const proven = target?.proven ?? null;
+  const mark = $('timer-ring-proven');
+  mark.classList.toggle('hidden', proven === null);
+  if (proven !== null) mark.style.strokeDashoffset = String(-Math.max(0, proven - 0.3));
+  $('timer-proven').textContent = proven === null ? ''
+    : `Tasted right at ${Math.round(proven)} s`;
   [['timer-label-lo', target?.lo], ['timer-label-hi', point ? null : target?.hi]]
     .forEach(([id, at]) => {
       const label = $(id);
@@ -2339,7 +2351,8 @@ function renderTimer() {
   renderTimerTarget(target);
   $('timer-aim').textContent = !target ? ''
     : target.usual ? `Your usual: ${secondsLabel(target)}`
-      : band === 'in' ? `On target: ${secondsLabel(target)}`
+      : band === 'in' ? `On target: ${elapsed >= target.lo && elapsed <= target.hi
+        ? secondsLabel(target) : `${Math.round(target.proven ?? target.hi)} s`}`
         : band === 'past' ? `Past ${secondsLabel(target)}`
           : `Aim for ${secondsLabel(target)}`;
 

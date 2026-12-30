@@ -465,6 +465,33 @@ def remembered_step(
     )
 
 
+def proven_time(
+    recipe: Recipe,
+    bean_history: Sequence[ShotRecord],
+    caps: GrinderCaps,
+    setup_history: Sequence[ShotRecord] = (),
+) -> float | None:
+    """The shot time that already tasted right on this coffee, or None.
+
+    For display beside the usual band, never a target of its own. A recipe
+    aimed at one earlier shot's time names that shot's; any other gets the
+    time of the coffee's best recipe.
+    """
+    if not bean_history:
+        return None
+    lo, hi = recipe.target_time_lo_s, recipe.target_time_s
+    if hi is not None and lo == hi:
+        return hi
+    tastings = setup_history or bean_history
+    near = _same_setting(caps)
+    best = best_recipe(
+        bean_history, rating_noise(tastings, near), taste_noise(tastings, near), near
+    )
+    if best is None or best.shot.time_s is None:
+        return None
+    return float(round(best.shot.time_s))
+
+
 def corrected_recipe(
     bean_history: Sequence[ShotRecord],
     target: Target,

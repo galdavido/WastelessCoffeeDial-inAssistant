@@ -18,7 +18,7 @@ from core.brewing import (
     target_for,
 )
 from core.calibration import fit_gamma, fit_setup
-from core.next_step import best_recipe, corrected_recipe
+from core.next_step import best_recipe, corrected_recipe, proven_time
 
 DF64 = GrinderCaps(0.0, 90.0, 1.0, 10.0, "lower_is_finer")
 PID = MachineCaps(basket_size_g=17.5, temp_controllable=True)
@@ -70,6 +70,24 @@ class TestReturningToTheBest(unittest.TestCase):
         self.assertIsNone(
             advise([shot(35, 20, "bitter", 4), shot(33, 22, "sour", 5)]).step
         )
+
+
+class TestProvenTime(unittest.TestCase):
+    """The mark on the timer's ring, beside the usual band."""
+
+    def test_a_recipe_repeated_marks_its_own_time(self) -> None:
+        shots = [shot(35, 23, "bitter", 4), shot(31, 29, "balanced", 5)]
+        self.assertEqual(proven_time(advise(shots), shots, DF64), 29)
+
+    def test_a_recipe_aimed_at_the_band_marks_the_best_time(self) -> None:
+        shots = [shot(31, 27, "balanced", 5)]
+        banded = Recipe(18.0, target_time_lo_s=25.0, target_time_s=30.0)
+        self.assertEqual(proven_time(banded, shots, DF64), 27)
+
+    def test_nothing_that_tasted_right_marks_nothing(self) -> None:
+        shots = [shot(35, 20, "bitter", 2)]
+        self.assertIsNone(proven_time(advise(shots), shots, DF64))
+        self.assertIsNone(proven_time(advise(shots), [], DF64))
 
 
 def cups(count: int, one: ShotRecord) -> list[ShotRecord]:

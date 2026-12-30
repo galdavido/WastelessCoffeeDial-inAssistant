@@ -1193,6 +1193,9 @@ class TestShotHistory(FlowTestCase):
         body = self.ok(self.api.post("/api/recommendation", json={"bean_id": bean_id}))
         self.assertEqual(body["recipe"]["target_time_lo_s"], 24.0)
         self.assertEqual(body["recipe"]["target_time_s"], 29.0)
+        self.assertEqual(body["recipe"]["band_time_lo_s"], 24.0)
+        self.assertEqual(body["recipe"]["band_time_hi_s"], 29.0)
+        self.assertIsNone(body["recipe"]["proven_time_s"])
         band = self.ok(self.api.get(f"/api/beans/{bean_id}/shots"))["target"]
         self.assertEqual((band["time_lo"], band["time_hi"]), (24.0, 29.0))
 

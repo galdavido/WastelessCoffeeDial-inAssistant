@@ -41,6 +41,11 @@ class RecipeOut(_Strict):
     brew_temp_c: float | None
     target_time_lo_s: float | None
     target_time_s: float | None
+    # For the timer's ring: the usual band for this roast, always a range, and
+    # the time that already tasted right on this coffee.
+    band_time_lo_s: float
+    band_time_hi_s: float
+    proven_time_s: float | None
     preinfusion_s: float | None
     pause_s: float | None
     # Pre-infusion and rest repeat the user's habit; false when the engine
