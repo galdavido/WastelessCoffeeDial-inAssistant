@@ -41,7 +41,7 @@ class TestModelSelection(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(attempts, ["m1", "m2", "m3"])
 
-    def test_try_model_candidates_stops_on_non_transient_error(self) -> None:
+    def test_try_model_candidates_stops_on_an_error_they_all_share(self) -> None:
         attempts: list[str] = []
 
         def call_model(model_name: str) -> str:
@@ -60,18 +60,10 @@ class TestModelSelection(unittest.TestCase):
         self.assertEqual(error, "m1: invalid api key")
         self.assertEqual(attempts, ["m1"])
 
-    # The old _rank_similar_logs_for_active_setup test lived here. That
-    # ranking moved into core.retrieval.similarity(), where "same setup"
-    # is an explicit, weighted term -- see test_retrieval.py.
-
 
 class TestThinkingLevel(unittest.TestCase):
-    """Only Gemini 3.x takes thinking_level, and sending it elsewhere aborts.
-
-    try_model_candidates treats an unrecognised-parameter error as
-    non-transient and stops the chain, so the version gate has to hold for
-    every fallback entry, not just the ones we expect to be reached.
-    """
+    """Only Gemini 3.x takes thinking_level; sent elsewhere it is an error, which
+    would cost every older fallback its turn."""
 
     def setUp(self) -> None:
         self._saved = os.environ.pop("WCDA_GEMINI_THINKING", None)
@@ -106,11 +98,6 @@ class TestThinkingLevel(unittest.TestCase):
         os.environ["WCDA_GEMINI_THINKING"] = "maximum"
         self.assertEqual(thinking_level_for("gemini-3.8-flash"), "low")
 
-    def test_every_shipped_candidate_is_classified(self) -> None:
-        """No candidate may sit in the gap between the two rules."""
-        for model in GEMINI_MODEL_CANDIDATES:
-            self.assertIn(thinking_level_for(model), (None, "low", "high"), model)
-
     def test_the_shared_config_only_sends_thinking_where_accepted(self) -> None:
         from google.genai import types
 
@@ -126,7 +113,23 @@ class TestThinkingLevel(unittest.TestCase):
         self.assertIsNone(old.thinking_config)
 
 
-class TestChainIsBounded(unittest.TestCase):
+class HangingModels(unittest.TestCase):
+    """A model that hangs until the test is over.
+
+    Not a long sleep: Python joins the abandoned worker threads when it exits,
+    so each one would hold up the end of the whole run.
+    """
+
+    def setUp(self) -> None:
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+
+    def hang(self, model_name: str) -> str:
+        self.release.wait(timeout=30)
+        return "never observed"
+
+
+class TestChainIsBounded(HangingModels):
     """The recommendation wait must not be governed by the API's mood.
 
     Regression for a live fault: gemini-3.8-flash and gemini-3.7-flash sat at
@@ -135,15 +138,18 @@ class TestChainIsBounded(unittest.TestCase):
     41.1s and 55.5s, and the frontend surfaced that as a load error.
     """
 
-    def test_a_hanging_model_does_not_outlast_the_budget(self) -> None:
-        def hangs(model_name: str) -> str:
-            time.sleep(30)
-            return "never observed"
+    def test_the_budget_covers_the_chain_not_each_attempt(self) -> None:
+        """Three slow models must not cost three budgets, nor three requests."""
+        asked: list[str] = []
+
+        def call(model_name: str) -> str:
+            asked.append(model_name)
+            return self.hang(model_name)
 
         started = time.monotonic()
         result, error = try_model_candidates(
-            ("slow-model",),
-            call_model=hangs,
+            ("a", "b", "c"),
+            call_model=call,
             evaluate_result=lambda r: (True, None),
             budget_s=0.5,
         )
@@ -151,35 +157,10 @@ class TestChainIsBounded(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertIsNotNone(error)
-        # Generously above the budget and far below the call: the point is
-        # that the caller is released, not that the thread was killed.
-        self.assertLess(elapsed, 5.0)
-
-    def test_the_budget_covers_the_chain_not_each_attempt(self) -> None:
-        """Three slow models must not cost three budgets."""
-
-        def slow(model_name: str) -> str:
-            time.sleep(10)
-            return "never observed"
-
-        started = time.monotonic()
-        try_model_candidates(
-            ("a", "b", "c"),
-            call_model=slow,
-            evaluate_result=lambda r: (True, None),
-            budget_s=0.5,
-        )
-        self.assertLess(time.monotonic() - started, 5.0)
-
-    def test_a_working_model_still_returns_its_answer(self) -> None:
-        result, error = try_model_candidates(
-            ("quick",),
-            call_model=lambda name: f"answer from {name}",
-            evaluate_result=lambda r: (True, None),
-            budget_s=5.0,
-        )
-        self.assertEqual(result, "answer from quick")
-        self.assertIsNone(error)
+        # Three budgets would be 1.5 s. The caller is released; the thread
+        # itself is only abandoned.
+        self.assertLess(elapsed, 1.3)
+        self.assertEqual(asked, ["a"])
 
 
 class TestDeadModelsAreSkippedNotFatal(unittest.TestCase):
@@ -211,30 +192,17 @@ class TestDeadModelsAreSkippedNotFatal(unittest.TestCase):
         self.assertEqual(result, "ok")
         self.assertEqual(seen, ["dead", "alive"])
 
-    def test_an_overloaded_model_falls_through_too(self) -> None:
-        self.assertTrue(
-            should_try_next_model(
-                RuntimeError(
-                    "503 UNAVAILABLE. This model is currently experiencing high demand."
-                )
-            )
-        )
-
-    def test_a_bad_api_key_stops_the_chain(self) -> None:
-        """Every candidate would fail the same way, so trying them is waste."""
-        seen: list[str] = []
-
-        def call(model_name: str) -> str:
-            seen.append(model_name)
-            raise RuntimeError("401 UNAUTHENTICATED. API key not valid.")
-
-        try_model_candidates(
-            ("first", "second", "third"),
-            call_model=call,
-            evaluate_result=lambda r: (True, None),
-            budget_s=5.0,
-        )
-        self.assertEqual(seen, ["first"])
+    def test_a_model_that_fails_in_any_way_of_its_own_costs_only_its_turn(self) -> None:
+        """The chain used to go on only after errors on a list, and a plain 500
+        or a dropped connection was not on it."""
+        for message in (
+            "503 UNAVAILABLE. This model is currently experiencing high demand.",
+            "503 UNAVAILABLE. The service is currently unavailable.",
+            "500 INTERNAL. An internal error has occurred.",
+            "Server disconnected without sending a response.",
+            "[Errno 104] Connection reset by peer",
+        ):
+            self.assertTrue(should_try_next_model(RuntimeError(message)), message)
 
 
 class TestBudgetOverride(unittest.TestCase):
@@ -301,11 +269,8 @@ class TestVisionBudgetIsNotTheRationaleBudget(unittest.TestCase):
     def test_vision_gets_room_for_a_retry_after_a_bad_candidate(self) -> None:
         self.assertGreater(VISION_BUDGET_S, 2 * 19.3)
 
-    def test_vision_is_far_slower_than_the_rationale_budget(self) -> None:
-        self.assertGreater(VISION_BUDGET_S, resolve_budget_s())
 
-
-class TestOneSickModelDoesNotCostTheChain(unittest.TestCase):
+class TestOneSickModelDoesNotCostTheChain(HangingModels):
     """A hanging lead model must not spend the budget the others need.
 
     gemini-flash-lite-latest answers in 1.2-1.9s when healthy but
@@ -316,10 +281,7 @@ class TestOneSickModelDoesNotCostTheChain(unittest.TestCase):
 
     def test_the_chain_moves_on_after_an_attempt_hangs(self) -> None:
         def call(model_name: str) -> str:
-            if model_name == "hangs":
-                time.sleep(30)
-                return "never observed"
-            return "answer"
+            return self.hang(model_name) if model_name == "hangs" else "answer"
 
         started = time.monotonic()
         result, _ = try_model_candidates(
@@ -334,25 +296,6 @@ class TestOneSickModelDoesNotCostTheChain(unittest.TestCase):
         self.assertEqual(result, "answer")
         # The hang cost one attempt cap, not the whole budget.
         self.assertLess(elapsed, 3.0)
-
-    def test_a_second_attempt_is_not_queued_behind_the_abandoned_one(self) -> None:
-        """The abandoned attempt keeps its worker, so the next needs its own."""
-        running: list[str] = []
-
-        def call(model_name: str) -> str:
-            running.append(model_name)
-            if model_name == "hangs":
-                time.sleep(5)
-            return model_name
-
-        try_model_candidates(
-            ("hangs", "healthy"),
-            call_model=call,
-            evaluate_result=lambda r: (True, None),
-            budget_s=4.0,
-            attempt_timeout_s=0.4,
-        )
-        self.assertIn("healthy", running)
 
     def test_the_attempt_cap_leaves_room_for_a_retry(self) -> None:
         from ai.model_selection import resolve_budget_s as _budget

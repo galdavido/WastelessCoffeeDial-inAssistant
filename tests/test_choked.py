@@ -93,6 +93,17 @@ class TestKeepOffChoked(unittest.TestCase):
 
     def test_the_end_of_the_dial_still_holds(self) -> None:
         self.assertEqual(_held(89.0, _choked(89.0)).grind_clicks, 90.0)
+        reverse = replace(K6, finer_direction="higher_is_finer")
+        self.assertEqual(_held(1.0, _choked(1.0), caps=reverse).grind_clicks, 0.0)
+
+    def test_a_dial_with_tiny_clicks_moves_as_far_in_burr_distance(self) -> None:
+        """An eighth of the K6's click: about eight times the clicks."""
+        fine = replace(K6, um_per_click=2.0, max_clicks=720.0)
+        held = _held(100.0, _choked(100.0), caps=fine)
+        assert K6.um_per_click is not None and held.grind_clicks is not None
+        self.assertAlmostEqual(
+            (held.grind_clicks - 100.0) * 2.0, 3 * K6.um_per_click, delta=12.0
+        )
 
     def test_rounding_never_lands_back_on_the_choked_setting(self) -> None:
         held = _held(20.0, _ran(22.4), _choked(22.0))

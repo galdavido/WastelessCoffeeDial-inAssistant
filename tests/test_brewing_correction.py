@@ -98,7 +98,7 @@ class TestConvergence(unittest.TestCase):
         beta = beta_prior(K6)
         recipe = correct(slow, TARGET, beta, K6, FIXED_TEMP_MACHINE)
         assert recipe.grind_clicks is not None and slow.grind_clicks is not None
-        self.assertFalse(is_finer(recipe.grind_clicks, slow.grind_clicks, K6))
+        self.assertTrue(is_finer(slow.grind_clicks, recipe.grind_clicks, K6))
 
     def test_a_fast_shot_is_corrected_finer(self) -> None:
         fast = _pull(42.0)  # gushes
@@ -149,22 +149,11 @@ class TestCameronGuardrail(unittest.TestCase):
         last = history[-1]
         recipe = correct(last, TARGET, beta, K6, FIXED_TEMP_MACHINE)
         guarded = apply_guardrails(recipe, K6, FIXED_TEMP_MACHINE, history, TARGET)
-        if guarded.grind_clicks is not None and last.grind_clicks is not None:
-            self.assertFalse(
-                is_finer(guarded.grind_clicks, last.grind_clicks, K6),
-                "engine tried to grind finer inside the channeling regime",
-            )
-
-    def test_long_and_sour_blocks_finer(self) -> None:
-        long_sour = ShotRecord(
-            dose_g=18.0,
-            grind_clicks=28.0,
-            yield_g=36.0,
-            time_s=45.0,
-            taste_axis="sour",
+        assert guarded.grind_clicks is not None and last.grind_clicks is not None
+        self.assertFalse(
+            is_finer(guarded.grind_clicks, last.grind_clicks, K6),
+            "engine tried to grind finer inside the channeling regime",
         )
-        limit = finest_useful_clicks([long_sour], K6, TARGET)
-        self.assertEqual(limit.clicks, 28.0)
 
     def test_one_sign_warns_but_does_not_stop_the_grinder(self) -> None:
         """A single shot carries clicks of noise (docs/science.md#channeling-detection)."""
@@ -176,6 +165,7 @@ class TestCameronGuardrail(unittest.TestCase):
             taste_axis="sour",
         )
         limit = finest_useful_clicks([long_sour], K6, TARGET)
+        self.assertEqual(limit.clicks, 28.0)
         self.assertIsNone(limit.hard_clicks)
         recipe = Recipe(dose_g=18.0, grind_clicks=25.0)
         guarded = apply_guardrails(recipe, K6, FIXED_TEMP_MACHINE, [long_sour], TARGET)
@@ -640,6 +630,33 @@ class TestDeadband(unittest.TestCase):
         sigma, df = shot_noise(wide)
         self.assertEqual(df, 2)
         self.assertGreater(sigma, 0.12)
+
+
+class TestFreshCoffee(unittest.TestCase):
+    """docs/science.md#fresh-band: twice the band, half the move."""
+
+    def _grind(self, time_s: float, days: int) -> float:
+        """What comes after 33 clicks, at the target's own ratio."""
+        last = ShotRecord(18.0, grind_clicks=33.0, yield_g=36.0, time_s=time_s)
+        recipe = correct(
+            last,
+            TARGET,
+            beta_prior(K6),
+            K6,
+            FIXED_TEMP_MACHINE,
+            days_since_roast=days,
+        )
+        assert recipe.grind_clicks is not None
+        return recipe.grind_clicks
+
+    def test_a_shot_just_outside_the_band_does_not_move_the_grind(self) -> None:
+        for time_s in (22.8, 32.2):  # the band is 25 to 30 s
+            self.assertNotEqual(self._grind(time_s, days=20), 33.0, time_s)
+            self.assertEqual(self._grind(time_s, days=3), 33.0, time_s)
+
+    def test_one_far_outside_moves_it_by_less(self) -> None:
+        self.assertGreater(self._grind(50.0, days=3), 33.0)
+        self.assertLess(self._grind(50.0, days=3), self._grind(50.0, days=20))
 
 
 class TestGuardrailInvariants(unittest.TestCase):

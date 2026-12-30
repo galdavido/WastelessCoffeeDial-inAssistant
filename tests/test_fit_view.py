@@ -13,10 +13,11 @@ was already dropping every cross-bean pair for an unrelated reason.
 
 from __future__ import annotations
 
-import statistics
 import unittest
+from dataclasses import replace
 
 from ai.rationale import Rationale
+from core.api_schemas import FitOut
 from core.brewing import (
     GrinderCaps,
     Recipe,
@@ -25,7 +26,7 @@ from core.brewing import (
     prep_comparable,
     target_for,
 )
-from core.calibration import fit_setup, theil_sen_comparable, theil_sen_terms
+from core.calibration import fit_setup, theil_sen_terms
 from core.engine import EngineResult, serialize_fit
 from core.retrieval import shots_for_bean
 
@@ -112,26 +113,11 @@ class TestThePictureIsDrawnAtOneDose(unittest.TestCase):
             for t in theil_sen_terms(HISTORY, result.calibration.pair_gamma)
             if t.slope is not None
         ]
+        self.assertTrue(shown)
         self.assertEqual(shown, fitted)
 
 
 class TestThePictureMatchesTheEngine(unittest.TestCase):
-    def test_the_pairs_shown_are_the_pairs_the_median_was_taken_of(self) -> None:
-        result = _result()
-        payload = serialize_fit(result, NAMES, RWANDA)
-        slopes = [p["slope"] for p in payload["pairs"]]
-        self.assertTrue(slopes)
-        self.assertAlmostEqual(
-            statistics.median(slopes),
-            theil_sen_comparable(HISTORY, result.calibration.pair_gamma) or 0.0,
-            places=4,
-        )
-
-    def test_beta_used_is_the_engines_beta(self) -> None:
-        result = _result()
-        payload = serialize_fit(result, NAMES, RWANDA)
-        self.assertEqual(payload["law"]["beta_used"], result.calibration.beta)
-
     def test_the_shrinkage_terms_reconstruct_beta(self) -> None:
         """w*fitted + (1-w)*prior must land on the beta actually used."""
         law = serialize_fit(_result(), NAMES, RWANDA)["law"]
@@ -147,16 +133,19 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             self.assertEqual(a["bean_id"], b["bean_id"])
             self.assertEqual(a["bean_id"], pair["bean_id"])
 
-    def test_no_pair_crosses_two_coffees(self) -> None:
-        """The bug this whole view exists to have made visible."""
-        payload = serialize_fit(_result(), NAMES, RWANDA)
-        shots = payload["shots"]
-        crossing = [
-            p
-            for p in payload["pairs"]
-            if shots[p["a_index"]]["bean_id"] != shots[p["b_index"]]["bean_id"]
+    def test_a_new_coffee_is_drawn_with_the_setups_floor(self) -> None:
+        """The one it is held to while it has no shots of its own."""
+        channeling = [
+            _shot(RWANDA, clicks, time_s, 94.0)
+            for clicks, time_s in ((26.0, 20.0), (28.0, 22.0), (30.0, 26.0))
         ]
-        self.assertEqual(crossing, [])
+        result = replace(
+            _result(99),
+            calibration=fit_setup(channeling, K6, beta_prior(K6), bean_id=99),
+            history=tuple(channeling),
+            bean_history=(),
+        )
+        self.assertEqual(serialize_fit(result, NAMES, 99)["floor"]["clicks"], 30.0)
 
     def test_the_rejected_cross_bean_pairs_are_reported(self) -> None:
         """Otherwise the exclusion is invisible.
@@ -178,10 +167,11 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
         accepted = {(p["a_index"], p["b_index"]) for p in payload["pairs"]}
         rejected = {(p["a_index"], p["b_index"]) for p in payload["pairs_rejected"]}
         self.assertEqual(accepted & rejected, set())
-        self.assertEqual(
-            len(accepted) + len(rejected),
-            len(payload["pairs"]) + len(payload["pairs_rejected"]),
-        )
+        shots = len(payload["shots"])
+        every_pair = {(i, j) for i in range(shots) for j in range(i + 1, shots)}
+        self.assertEqual({tuple(sorted(p)) for p in accepted | rejected}, every_pair)
+        self.assertEqual(len(payload["pairs"]), len(accepted))
+        self.assertEqual(len(payload["pairs_rejected"]), len(rejected))
 
     def test_every_shot_marked_used_really_fed_a_pair(self) -> None:
         payload = serialize_fit(_result(), NAMES, RWANDA)
@@ -206,6 +196,7 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             caps=K6,
         )
         payload = serialize_fit(result, NAMES, BRAZIL)
+        FitOut.model_validate(payload)
         excluded = [s for s in payload["shots"] if not s["used_in_fit"]]
         self.assertTrue(excluded, "expected the 88 C shot to be excluded")
         for shot in excluded:
@@ -248,6 +239,24 @@ class TestThePictureMatchesTheEngine(unittest.TestCase):
             self.assertIsNone(payload["warning"]["clicks"])
 
 
+class TestWhyAShotWasLeftOut(unittest.TestCase):
+    def _reasons(self, *history: ShotRecord) -> list[str | None]:
+        result = replace(_result(), history=(*HISTORY, *history))
+        shots = serialize_fit(result, NAMES, RWANDA)["shots"]
+        return [s["excluded_reason"] for s in shots[len(HISTORY) :]]
+
+    def test_the_reason_given_is_the_shots_own(self) -> None:
+        third = 9  # a coffee the setup has not seen
+        hot, cold = _shot(third, 30.0, 30.0, 96.0), _shot(third, 33.0, 26.0, 88.0)
+        no_time = replace(hot, time_s=None)
+        self.assertEqual(
+            self._reasons(no_time), ["no grind setting or no time recorded"]
+        )
+        for reason in self._reasons(hot, cold):
+            assert reason is not None
+            self.assertIn("not comparable", reason)
+
+
 class TestItStaysHonestWithNothingToShow(unittest.TestCase):
     def test_an_empty_history_serialises_without_inventing_a_law(self) -> None:
         calibration = fit_setup([], K6, beta_prior(K6))
@@ -261,6 +270,7 @@ class TestItStaysHonestWithNothingToShow(unittest.TestCase):
             caps=K6,
         )
         payload = serialize_fit(result, {}, None)
+        FitOut.model_validate(payload)
         self.assertEqual(payload["shots"], [])
         self.assertEqual(payload["pairs"], [])
         self.assertEqual(payload["law"]["beta_source"], "prior")

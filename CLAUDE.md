@@ -67,8 +67,9 @@ The tree is in README's "Project layout"; what it does not say:
 - `src/web/static/` — the PWA: `index.html`, `app.js`, `sound.js`, `style.css`, `sw.js`.
 - `migrations/` — Alembic. `tests/` — pytest; the support files beside the
   tests are `_sim.py` (physics simulator, a test fixture), `_fixtures.py` (the
-  shared K6 grinder and 18 g basket machine) and `_db.py` (real-Postgres test
-  support, including the `Seeded` helper).
+  shared K6 grinder and 18 g basket machine), `_db.py` (real-Postgres test
+  support, including the `Seeded` helper) and `_js.py` (runs functions cut out
+  of `app.js` by name in node; `tests/test_app_js.py` uses it).
 - Package layout: code lives under `src/` (`pyproject.toml` `package-dir`).
 
 ## The two instances

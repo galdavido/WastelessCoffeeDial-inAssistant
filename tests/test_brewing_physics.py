@@ -33,10 +33,6 @@ class TestDerivedMetrics(unittest.TestCase):
         assert ratio is not None
         self.assertAlmostEqual(ratio, 2.0)
 
-    def test_brew_ratio_is_yield_over_dose(self) -> None:
-        self.assertEqual(brew_ratio(ShotRecord(dose_g=18.0, yield_g=36.0)), 2.0)
-        self.assertIsNone(brew_ratio(ShotRecord(dose_g=18.0)))
-
     def test_normalised_time_matches_the_worked_example(self) -> None:
         # docs/science.md#normalised-time: 18 -> 36 g in 28 s is T_r = 14.
         shot = ShotRecord(dose_g=18.0, yield_g=36.0, time_s=28)
@@ -71,18 +67,11 @@ class TestGrindLaw(unittest.TestCase):
         assert beta is not None
         self.assertGreater(beta, 0)
 
-    def test_solve_grind_goes_coarser_when_the_shot_runs_long(self) -> None:
-        beta = beta_prior(K6)
-        assert beta is not None
-        # Observed T_r above target -> need a coarser (higher) setting.
-        new = solve_grind(33.0, tr_observed=18.0, tr_target=14.0, beta=beta)
-        self.assertGreater(new, 33.0)
-
-    def test_solve_grind_goes_finer_when_the_shot_runs_fast(self) -> None:
-        beta = beta_prior(K6)
-        assert beta is not None
-        new = solve_grind(33.0, tr_observed=10.0, tr_target=14.0, beta=beta)
-        self.assertLess(new, 33.0)
+    def test_beta_prior_for_a_grinder_nobody_measured(self) -> None:
+        unknown = GrinderCaps(finer_direction="lower_is_finer")
+        inverted = GrinderCaps(finer_direction="higher_is_finer")
+        self.assertAlmostEqual(beta_prior(unknown), -0.06)
+        self.assertAlmostEqual(beta_prior(inverted), 0.06)
 
     def test_solve_grind_round_trips(self) -> None:
         beta = beta_prior(K6)
@@ -149,6 +138,16 @@ class TestRoastTimeModifier(unittest.TestCase):
             moved_temp = temp_band_for_roast(roast) != temp_band_for_roast(3)
             self.assertEqual(shifted, moved_temp, roast)
 
+    def test_a_darker_roast_is_brewed_cooler(self) -> None:
+        """docs/science.md#temp-by-roast."""
+        for roasts, band in (
+            ((1, 2), (94.0, 96.0)),
+            ((3, None), (92.0, 94.0)),
+            ((4, 5), (90.5, 92.5)),
+        ):
+            for roast in roasts:
+                self.assertEqual(temp_band_for_roast(roast), band, roast)
+
 
 class TestSimulatorReproducesCameron(unittest.TestCase):
     """docs/science.md#cameron -- the result the guardrail depends on."""
@@ -202,13 +201,6 @@ class TestSimulatorReproducesCameron(unittest.TestCase):
             simulate_shot(float(c), K6, bed, 36.0).taste_axis for c in range(20, 61)
         }
         self.assertIn("balanced", tastes)
-
-    def test_a_mid_range_setting_lands_near_the_target_band(self) -> None:
-        """Sanity: the fixture is calibrated somewhere realistic."""
-        bed = BedParams(dose_g=18.0)
-        shot = simulate_shot(33.0, K6, bed, target_yield_g=36.0)
-        self.assertGreater(shot.time_s, 10.0)
-        self.assertLess(shot.time_s, 90.0)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,15 @@ class RefuseLiveDatabaseTests(unittest.TestCase):
             refuse_live_database(PG.format("localhost:5434"))
 
     def test_live_hosts_are_refused(self) -> None:
-        for host in ("wcda-dev-db:5432", "wcda-prod-db-1:5432", "db:5432"):
+        for host in (
+            "wcda-dev-db",
+            "wcda-prod-db-1",
+            "wcda-accounts-db",
+            "wcda-invited-db",
+            "db",
+        ):
             with self.subTest(host=host), self.assertRaises(RuntimeError):
-                refuse_live_database(PG.format(host))
+                refuse_live_database(PG.format(f"{host}:5432"))
 
     def test_disposable_database_is_allowed(self) -> None:
         refuse_live_database(PG.format("localhost:5432"))

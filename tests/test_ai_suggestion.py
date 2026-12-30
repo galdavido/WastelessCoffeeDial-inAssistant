@@ -64,6 +64,22 @@ class TestTheNumbersAreHeldToTheHardware(unittest.TestCase):
             with self.subTest(bad):
                 self.assertIsNone(checked(proposal(**bad), GRINDER, PID)[0])
 
+    def test_the_limits_are_those_of_this_gear(self) -> None:
+        grinder = GrinderCaps(10.0, 40.0, 1.0, 10.0, "lower_is_finer")
+        machine = MachineCaps(17.5, 90.0, 94.0, temp_controllable=True)
+        for ok, numbers in (
+            (True, {"grind_clicks": 10.0}),
+            (False, {"grind_clicks": 9.0}),
+            (True, {"grind_clicks": 40.0}),
+            (False, {"grind_clicks": 41.0}),
+            (True, {"brew_temp_c": 94.0}),
+            (False, {"brew_temp_c": 95.0}),
+            (False, {"brew_temp_c": 89.0}),
+        ):
+            with self.subTest(numbers):
+                result, _ = checked(proposal(**numbers), grinder, machine)
+                self.assertEqual(result is not None, ok)
+
 
 class TestTheModelChain(unittest.TestCase):
     def _run(self, *answers: Any) -> tuple[ShotSuggestion, str]:
@@ -118,16 +134,18 @@ class TestTheRoute(FlowTestCase):
 
     def test_it_is_absent_unless_switched_on(self) -> None:
         self.make_setup()
+        # A coffee of their own: otherwise it is a 404 for another reason.
+        bean_id = self._coffee("Mine", "Light", "20")
         with patch.dict(os.environ, {"WCDA_AI_SUGGESTION": ""}):
             self.assertFalse(self.ok(self.api.get("/api/version"))["ai_suggestion"])
-            response = self.api.post("/api/ai-suggestion", json={"bean_id": 1})
+            response = self.api.post("/api/ai-suggestion", json={"bean_id": bean_id})
         self.assertEqual(response.status_code, 404)
         self.assertTrue(self.ok(self.api.get("/api/version"))["ai_suggestion"])
 
     def test_the_model_sees_gear_coffee_and_similar_roasts_only(self) -> None:
         gear = self.make_setup()
         light = self._coffee("Kochere", "Light", "20")
-        self._coffee("Sidamo", "Medium-Light", "22")
+        similar_id = self._coffee("Sidamo", "Medium-Light", "22")
         self._coffee("Santos", "Dark", "30")
 
         body = self.ok(self.api.post("/api/ai-suggestion", json={"bean_id": light}))
@@ -141,6 +159,13 @@ class TestTheRoute(FlowTestCase):
         self.assertEqual(similar[0]["shots"][0]["grind"], 22)
         self.assertEqual(similar[0]["shots"][0]["grinder"], "Test Hand grinder")
         self.assertEqual(body["similar_coffees"], 1)
+        # A step lighter is as near as a step darker.
+        self.ok(
+            self.api.post("/api/ai-suggestion", json={"bean_id": similar_id}),
+        )
+        self.assertEqual(
+            [c["name"] for c in self.facts["similar_coffees"]], ["Kochere"]
+        )
 
         # On another grinder the same coffees still count.
         other = {"type": "grinder", "brand": "Test", "model": "Other grinder"}
@@ -152,6 +177,11 @@ class TestTheRoute(FlowTestCase):
         # Serialisable, and nothing about who is asking.
         self.assertNotIn(self.api.owner, build_prompt(self.facts))
         json.dumps(self.facts)
+
+    def test_it_needs_a_coffee_to_ask_about(self) -> None:
+        self.make_setup()
+        response = self.api.post("/api/ai-suggestion", json={})
+        self.assertEqual(response.status_code, 422)
 
     def test_another_users_coffees_are_neither_askable_nor_shown(self) -> None:
         self.make_setup()

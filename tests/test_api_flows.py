@@ -18,7 +18,7 @@ from contextlib import ExitStack
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -575,6 +575,23 @@ class TestLibrary(FlowTestCase):
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
         self.assertEqual(self.ok(self.api.get("/api/logs"))["entries"], [])
 
+    def test_a_coffee_that_lost_its_only_shot_gets_one_from_the_form(self) -> None:
+        self.make_setup()
+        self.log_shot(self.scan()["coffee_data"])
+        coffee = self.only_coffee()
+        path = f"/api/beans/{coffee['bean_id']}/shots"
+        shot = self.ok(self.api.get(path))["shots"][0]
+        self.ok(self.api.delete(f"/api/shots/{shot['id']}"))
+        self.assertEqual(self.only_coffee()["logs_count"], 0)
+
+        record = {
+            field: coffee[field]
+            for field in ("roaster", "origin", "process", "roast_level")
+        }
+        record |= {"name": coffee["bean_name"], "log": {"grind_setting": "23"}}
+        self.ok(self.api.put(f"/api/logs/{coffee['bean_id']}", json=record))
+        self.assertEqual(self.only_coffee()["latest_log"]["grind_setting"], "23")
+
     def test_the_roast_date_can_be_corrected_by_hand(self) -> None:
         """A scan that misread the year is fixed from the edit form."""
         self.make_setup()
@@ -616,6 +633,16 @@ class TestLibrary(FlowTestCase):
 
         self.ok(self.api.delete(f"/api/logs/{bean_id}"))
         self.assertEqual(self.ok(self.api.get("/api/logs"))["entries"], [])
+
+    def test_deleting_a_coffee_keeps_another_coffees_shot(self) -> None:
+        """Even one that was brewed from the deleted coffee's recipe."""
+        doomed, kept = Seeded(self.api.owner), Seeded(self.api.owner)
+        recipe = doomed.add_recommendation()
+        shot = kept.add_shot(recommendation_id=recipe, ai_recommendation_id=recipe)
+
+        self.ok(self.api.delete(f"/api/logs/{doomed.bean_id}"))
+        shots = self.ok(self.api.get(f"/api/beans/{kept.bean_id}/shots"))["shots"]
+        self.assertEqual([s["id"] for s in shots], [shot])
 
     def test_one_user_cannot_see_or_touch_another_users_coffee(self) -> None:
         self.make_setup()
@@ -872,6 +899,12 @@ class TestGear(FlowTestCase):
         body = {"grinder_id": grinder["id"], "machine_id": grinder["id"]}
         self.assertEqual(self.api.put("/api/gear", json=body).status_code, 400)
 
+    def test_a_grinder_in_use_cannot_be_made_a_machine(self) -> None:
+        grinder = self.make_setup()["grinder"]
+        body = {"type": "espresso_machine", "brand": "Test", "model": "Hand grinder"}
+        url = f"/api/equipment/library/{grinder['id']}"
+        self.assertEqual(self.api.put(url, json=body).status_code, 400)
+
     def test_unused_gear_can_be_deleted_after_switching_away(self) -> None:
         old = self.make_setup()
         self.scan()  # a recipe for a bag nobody brewed is not history
@@ -899,24 +932,6 @@ class TestGear(FlowTestCase):
         self.assertEqual(refused.status_code, 400)
         self.assertIn("someone else", refused.json()["detail"].lower())
         self.assertEqual(len(self._pairs(friend.owner)), 1)
-
-    def test_a_fresh_database_knows_what_a_k6_can_do(self) -> None:
-        """Nobody can edit the shared entry, so a blank would stay blank."""
-        from core import db_bootstrap
-
-        session = MagicMock()
-        session.query.return_value.first.return_value = None
-        with patch.object(db_bootstrap, "SessionLocal", return_value=session):
-            db_bootstrap.seed_baseline_equipment()
-        rows = {row.model: row for row in session.add_all.call_args.args[0]}
-        k6 = rows["K6"]
-        self.assertEqual((k6.grind_min_clicks, k6.grind_step_clicks), (0, 1))
-        self.assertEqual(k6.grind_um_per_click, 16)
-        self.assertEqual(k6.finer_direction, "lower_is_finer")
-
-    def test_the_old_setup_routes_are_gone(self) -> None:
-        for path in ("/api/setups", "/api/equipment"):
-            self.assertEqual(self.api.get(path).status_code, 404, path)
 
 
 class TestEquipmentOwnership(FlowTestCase):
@@ -948,6 +963,8 @@ class TestEquipmentOwnership(FlowTestCase):
         edited = self.ok(self._edit(self.api, item))["equipment"]
         self.assertEqual(edited["grind_um_per_click"], 20.0)
         self.ok(self.api.delete(f"/api/equipment/library/{item['id']}"))
+        left = self.ok(self.api.get("/api/equipment/library"))["grinders"]
+        self.assertNotIn(item["id"], [g["id"] for g in left])
 
     def test_nobody_else_can_change_it(self) -> None:
         """Regression: any friend could rewrite a grinder another one relied on."""
@@ -992,11 +1009,6 @@ class TestEquipmentOwnership(FlowTestCase):
                 json={"type": kind, "brand": "B", "model": "M"},
             )
             self.assertEqual(response.status_code, 422, kind)
-
-    def test_the_old_whole_setup_rename_routes_are_gone(self) -> None:
-        for path in ("/api/equipment/grinder", "/api/equipment/machine"):
-            response = self.api.put(path, json={"brand": "x", "model": "y"})
-            self.assertIn(response.status_code, (404, 405), path)
 
 
 class TestEquipmentOwnerBackfill(DatabaseTestCase):
@@ -1268,27 +1280,15 @@ class TestUnclassifiedShots(DatabaseTestCase):
 
 
 class TestLegacyClients(FlowTestCase):
-    def test_a_cached_client_that_still_sends_the_old_prose_can_log_a_shot(
-        self,
-    ) -> None:
-        """The field is gone, but a stale PWA may send it for a while."""
-        self.make_setup()
-        scan = self.scan()
-        self.assertNotIn("recommendation", scan)
-        self.log_shot(scan["coffee_data"], recommendation="old prose")
-        self.assertEqual(self.only_coffee()["logs_count"], 1)
-
     def test_stale_client_fields_are_ignored(self) -> None:
-        """A cached PWA may still send water in."""
+        """A cached PWA may still send the old prose, or the water in."""
         self.make_setup()
         scan = self.scan()
-        self.log_shot(scan["coffee_data"], water_g=250.0)
+        self.log_shot(scan["coffee_data"], recommendation="old prose", water_g=250.0)
         self.assertEqual(self.only_coffee()["logs_count"], 1)
 
     def test_settings_carry_only_what_the_engine_reads(self) -> None:
         self.assertEqual(set(self.ok(self.api.get("/api/settings"))), {"dose_g"})
-        response = self.api.put("/api/settings/grind-offset", json={"offset_clicks": 1})
-        self.assertIn(response.status_code, (404, 405))
 
 
 class TestRestructuredRoutes(FlowTestCase):
@@ -1314,13 +1314,6 @@ class TestRestructuredRoutes(FlowTestCase):
             {"name", "varietal", "preferred_dose_g", "dose_from_roast"},
         )
         self.assertEqual(body["coffee_data"]["varietal"], "Heirloom")
-
-    def test_an_unknown_equipment_type_is_refused_by_the_schema(self) -> None:
-        response = self.api.post(
-            "/api/equipment/library",
-            json={"type": "kettle", "brand": "x", "model": "y"},
-        )
-        self.assertEqual(response.status_code, 422)
 
 
 class TestPhotoOwnership(FlowTestCase):

@@ -85,16 +85,6 @@ class TestClassifyDataQuality(unittest.TestCase):
             "partial",
         )
 
-    def test_classify_requires_yield(self) -> None:
-        shot: dict[str, Any] = {
-            "grind_clicks": 20,
-            "time_s": 28,
-            "rating": 4,
-            "taste_axis": "balanced",
-        }
-        self.assertEqual(classify_data_quality(**shot, yield_g=None), "partial")
-        self.assertEqual(classify_data_quality(**shot, yield_g=36.0), "measured")
-
     def test_missing_measurements_downgrade_to_partial(self) -> None:
         # Each of these alone is enough to keep a row out of calibration.
         variants: tuple[dict[str, Any], ...] = (
@@ -126,12 +116,7 @@ class TestResolveLogValuesDoesNotFabricate(unittest.TestCase):
         self.assertIsNone(values["time_s"], "time_s must not default to 28")
         self.assertIsNone(values["rating"], "rating must not default to 5")
         self.assertEqual(values["data_quality"], "partial")
-
-    def test_dose_still_falls_back_to_the_stored_preference(self) -> None:
         # The dose default is a real user preference, not a guessed outcome.
-        from core.shots import resolve_log_values
-
-        values = resolve_log_values(LogDetailsInput(), _FakeDB(), "owner")
         self.assertEqual(values["dose_g"], 16.0)
 
     def test_supplied_measurements_are_kept_and_marked_measured(self) -> None:

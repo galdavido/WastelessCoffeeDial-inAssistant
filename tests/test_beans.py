@@ -16,8 +16,14 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, date, datetime, timedelta
 
-from core.beans import latest_photo_log, starting_dose_for_roast, transient_bean
+from core.beans import (
+    latest_photo_log,
+    match_bean,
+    starting_dose_for_roast,
+    transient_bean,
+)
 from core.parsing import roast_level_ordinal
+from database.models import Bean
 
 
 class _FakeLog:
@@ -50,6 +56,60 @@ class TestLatestPhotoLog(unittest.TestCase):
         self.assertIs(latest_photo_log([older, between, newer]), newer)
 
 
+class _Library:
+    """Stands in for a Session: every query sees these coffees, unfiltered."""
+
+    def __init__(self, *beans: Bean) -> None:
+        self.beans = list(beans)
+
+    def query(self, *_: object) -> _Library:
+        return self
+
+    def filter(self, *_: object) -> _Library:
+        return self
+
+    def first(self) -> None:
+        return None  # no coffee is spelled exactly as asked
+
+    def all(self) -> list[Bean]:
+        return self.beans
+
+
+def _bean(name: str, roaster: str = "Casino Mocca", **fields: str) -> Bean:
+    known = {"origin": "Ethiopia", "process": "Washed", **fields}
+    return Bean(owner="me", name=name, roaster=roaster, **known)
+
+
+class TestWhichCoffeeABagIs(unittest.TestCase):
+    """A scan never reads a bag the same way twice; a history must not split."""
+
+    def _match(self, scanned: dict[str, str], *library: Bean) -> Bean | None:
+        fields = {"name": "Kochere", "roaster": "Casino Mocca", **scanned}
+        return match_bean(_Library(*library), "me", fields)
+
+    def test_another_spelling_is_the_same_coffee(self) -> None:
+        stored = _bean("Kochere Washed")
+        for name in ("KOCHERE  WASHED", "Kochéré washed", "Kocher Washed"):
+            self.assertIs(self._match({"name": name}, stored), stored, name)
+        self.assertIsNone(self._match({"name": "Yirgacheffe"}, stored))
+
+    def test_the_same_name_from_another_roaster_is_not(self) -> None:
+        stored = _bean("Kochere", roaster="Racer Beans")
+        self.assertIsNone(self._match({}, stored))
+        # Unless the bag's roaster could not be read.
+        self.assertIs(self._match({"roaster": "Unknown"}, stored), stored)
+
+    def test_process_and_origin_tell_two_of_one_name_apart(self) -> None:
+        washed = _bean("Kochere", process="Washed")
+        natural = _bean("Kochere", process="Natural")
+        for library in ((washed, natural), (natural, washed)):
+            self.assertIs(self._match({"process": "natural"}, *library), natural)
+        kenya, peru = _bean("Reserve", origin="Kenya"), _bean("Reserve", origin="Peru")
+        for library in ((kenya, peru), (peru, kenya)):
+            scanned = {"name": "Reserve", "origin": "Peru"}
+            self.assertIs(self._match(scanned, *library), peru)
+
+
 class TestTransientBean(unittest.TestCase):
     def test_transient_bean_carries_roast_fields(self) -> None:
         bean = transient_bean(
@@ -63,16 +123,10 @@ class TestTransientBean(unittest.TestCase):
 
 
 class TestStartingDose(unittest.TestCase):
-    def test_lighter_roasts_start_with_more_coffee(self) -> None:
-        doses = [starting_dose_for_roast(o) for o in (1, 2, 3, 4, 5)]
-        known = [d for d in doses if d is not None]
-        self.assertEqual(known, doses, "every roast level has a dose")
-        self.assertEqual(known, sorted(known, reverse=True))
-        self.assertIsNone(starting_dose_for_roast(None))
-
     def test_without_a_basket_it_is_the_old_18_g_table(self) -> None:
         doses = [starting_dose_for_roast(o) for o in (1, 2, 3, 4, 5)]
         self.assertEqual(doses, [18.5, 18.5, 17.5, 17.0, 16.5])
+        self.assertIsNone(starting_dose_for_roast(None))
 
     def test_it_scales_with_the_brewers_basket(self) -> None:
         # A 14 g basket: light 14.42 -> 14.5, dark 12.88 -> 13.0.

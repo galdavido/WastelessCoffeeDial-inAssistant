@@ -40,6 +40,13 @@ class TestSimilarity(unittest.TestCase):
         brazil = BeanFeatures(origin="Brazil")
         self.assertGreater(similarity(kenya, ethiopia), similarity(kenya, brazil))
 
+    def test_a_closer_age_scores_higher(self) -> None:
+        week, fortnight, month = (
+            BeanFeatures(days_since_roast=days) for days in (7, 14, 35)
+        )
+        self.assertGreater(similarity(week, fortnight), similarity(week, month))
+        self.assertEqual(similarity(week, month), 0.0)
+
     def test_process_aliases_are_canonicalised(self) -> None:
         self.assertEqual(canonical_process("Fully Washed"), "washed")
         self.assertEqual(canonical_process("natural"), "natural")

@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from _db import Seeded, require_database
+from core import admin_db
 from core.admin_db import admin_enabled
 from core.admin_routes import register_admin_routes
 from core.admin_stats import (
@@ -42,18 +43,8 @@ _DB = "postgresql+psycopg2://wcda_readonly:pw@wcda-prod-db-1:5432/barista_db"
 
 
 class TestAdminIsOptional(unittest.TestCase):
-    def test_stats_are_never_open(self) -> None:
-        """The one invariant that must hold in every environment.
-
-        Where the dashboard is not configured the route does not exist (404);
-        where it is, the token gate answers first (401). It is never reachable
-        without a token -- asserting that, rather than a bare 404, keeps the
-        test honest on a machine whose own .env happens to configure it.
-        """
-        client = TestClient(app)
-        self.assertIn(client.get("/api/admin/stats").status_code, (401, 404))
-
     def test_page_and_data_agree_on_whether_it_exists(self) -> None:
+        """Never reachable without a token, whatever this machine's .env says."""
         client = TestClient(app)
         page = client.get("/admin").status_code
         data = client.get("/api/admin/stats").status_code
@@ -90,14 +81,31 @@ class TestAdminTokenGate(unittest.TestCase):
         register_admin_routes(admin_app, str(STATIC))
         self.client = TestClient(admin_app)
 
-    def test_stats_requires_a_token(self) -> None:
-        self.assertEqual(self.client.get("/api/admin/stats").status_code, 401)
+    def test_stats_refuses_a_missing_or_wrong_token(self) -> None:
+        # The accented one is sent the way a browser does, one byte a letter.
+        for token in (None, b"", b"not-it", b"s3cret ", "jelszó".encode("latin-1")):
+            headers = {} if token is None else {b"X-Admin-Token": token}
+            response = self.client.get("/api/admin/stats", headers=headers)
+            self.assertEqual(response.status_code, 401, repr(token))
 
-    def test_stats_rejects_a_wrong_token(self) -> None:
-        response = self.client.get(
-            "/api/admin/stats", headers={"X-Admin-Token": "not-it"}
-        )
-        self.assertEqual(response.status_code, 401)
+    def test_the_right_token_opens_the_numbers(self) -> None:
+        """Through the second engine, which nothing else here goes near."""
+        require_database()
+        url = os.environ["DATABASE_URL"]
+        token = {"X-Admin-Token": "s3cret"}
+        with (
+            patch.dict(os.environ, {"WCDA_ADMIN_DATABASE_URL": url}),
+            patch.object(admin_db, "_engine", None),
+            patch.object(admin_db, "_factory", None),
+        ):
+            response = self.client.get("/api/admin/stats?days=30", headers=token)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["summary"]["days"], 30)
+            bad = self.client.get("/api/admin/stats?days=31", headers=token)
+            self.assertEqual(bad.status_code, 400)
+            engine = admin_db._engine  # pyright: ignore[reportPrivateUsage]
+            assert engine is not None
+            engine.dispose()
 
     def test_page_shell_carries_no_data(self) -> None:
         # The HTML is ungated on purpose: it holds no numbers, only the form
@@ -220,11 +228,20 @@ class TestAdminStatsAgainstTheDatabase(unittest.TestCase):
         self.assertEqual(after["days"], self.DAYS)
 
     def test_a_previous_window_with_shots_gives_a_percentage_change(self) -> None:
+        from database.database import SessionLocal
+
         seeded = Seeded()
         seeded.add_shot(created_at=datetime.now(UTC) - timedelta(days=45))
         seeded.add_shot()
 
-        self.assertIsInstance(self.summary()["shots_change_pct"], float)
+        now = self.summary()["shots"]
+        with SessionLocal() as db:
+            before = fleet_summary(db, self.DAYS * 2)["shots"] - now
+
+        self.assertEqual(
+            self.summary()["shots_change_pct"],
+            round(100 * (now - before) / before, 1),
+        )
 
     def test_weekly_activity_puts_this_weeks_shots_in_this_week(self) -> None:
         from database.database import SessionLocal

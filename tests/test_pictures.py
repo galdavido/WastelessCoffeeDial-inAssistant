@@ -1,13 +1,18 @@
-"""Which pictures are too big, and which only look it."""
+"""Which pictures are too big, which only look it, and where they are kept."""
 
 from __future__ import annotations
 
 import io
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
 from core.pictures import BadPicture, clean_jpeg
+from core.uploads import uploads_dir
 
 
 def _picture(width: int, height: int, kind: str) -> bytes:
@@ -37,6 +42,22 @@ class TestPictureLimits(unittest.TestCase):
         ):
             with self.subTest(kind), self.assertRaises(BadPicture):
                 clean_jpeg(_picture(width, height, kind), 100)
+
+
+class TestWhereTheyAreKept(unittest.TestCase):
+    def test_a_folder_that_cannot_be_made_is_not_the_end(self) -> None:
+        """The container is read-only apart from its volume."""
+        with tempfile.TemporaryDirectory() as root:
+            blocked = Path(root, "a file")
+            blocked.touch()
+            wanted = {"LOG_IMAGES_DIR": str(blocked / "photos")}
+            with patch.dict(os.environ, wanted):
+                with patch("tempfile.gettempdir", return_value=root):
+                    self.assertEqual(
+                        uploads_dir.__wrapped__(), Path(root, "wcda_log_images")
+                    )
+                with patch("tempfile.gettempdir", return_value=str(blocked)):
+                    self.assertIsNone(uploads_dir.__wrapped__())
 
 
 if __name__ == "__main__":

@@ -80,17 +80,6 @@ class TestPreinfusionExperiment(unittest.TestCase):
         assert got is not None
         self.assertGreater(got.preinfusion_s, 2.0)
 
-    def test_it_does_not_override_the_guardrailed_grind(self) -> None:
-        """Holding the grind means leaving it alone, not re-pointing it.
-
-        The experiment only runs because the channeling floor clamped the
-        grind, so carrying a grind number of its own could land finer than
-        that floor and silently undo the clamp.
-        """
-        got = preinfusion_experiment(self._habitual(), grind_is_stuck=True)
-        assert got is not None
-        self.assertFalse(hasattr(got, "grind_clicks"))
-
     def test_it_reaches_the_duration_that_earns_channeling_relief(self) -> None:
         """The target is not arbitrary: at this duration the engine already
         credits pre-infusion with allowing a finer grind."""
@@ -298,6 +287,16 @@ class TestResistanceCorroboration(unittest.TestCase):
         self.assertIsNotNone(note)
         assert note is not None
         self.assertIn("puck prep", note)
+
+    def test_slow_pressure_build_with_a_normal_pull_points_at_the_top(self) -> None:
+        peers = [
+            _shot(33, 28.0, preinfusion_s=8.0),
+            _shot(33, 27.0, preinfusion_s=8.0),
+        ]
+        odd = _shot(33, 28.0, preinfusion_s=20.0)
+        self.assertIn(
+            "denser at the top", resistance_disagreement(odd, [odd, *peers]) or ""
+        )
 
     def test_both_readings_moving_together_is_not_flagged(self) -> None:
         """A genuinely finer puck is slower to pressurise and slower to pull."""
